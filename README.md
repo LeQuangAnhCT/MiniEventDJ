@@ -2,11 +2,11 @@
 
 ## Chỉnh sửa MP3
 
-Chọn **Chỉnh sửa MP3** trên thanh điều hướng, chọn file, đặt điểm bắt đầu và kết thúc (giây), nghe thử rồi chọn **Lưu file mới**. Có thể thêm bản cắt vào thư viện. File gốc không bị ghi đè; chọn tên khác nếu file đích đã tồn tại. Công cụ mp3splt cắt theo frame, không mã hóa lại nên điểm cắt có thể lệch nhẹ. Khi mang bản portable sang máy khác, phải sao chép cả thư mục `release`, gồm `MiniEventDJ.exe` và `mp3splt`. Máy đích cần WebView2 Runtime.
+Chọn **Chỉnh sửa MP3** trên thanh điều hướng, chọn file, đặt điểm bắt đầu và kết thúc, nghe thử rồi chọn **Lưu file mới**. Có thể thêm bản cắt vào thư viện. File gốc không bị ghi đè; chọn tên khác nếu file đích đã tồn tại. File MP3 được cắt theo frame bằng mp3splt, không mã hóa lại, nên điểm cắt có thể lệch nhẹ. Nếu file mang đuôi MP3 nhưng chứa AAC trong MP4, đoạn được chọn sẽ được mã hóa lại thành MP3 192 kbps và chất lượng có thể giảm. Khi mang bản portable sang máy khác, phải sao chép cả thư mục `release`, gồm `MiniEventDJ.exe` và `mp3splt`. Máy đích cần WebView2 Runtime.
 
 Đây là bản **chuyển mã nguồn từ Electron 37 sang Tauri 2** dựa trên dự án bạn cung cấp. Giao diện và bộ điều khiển Vue 3 gốc được giữ nguyên (Vue 3 bản global đã có trong `src/vendor`). **Không còn Electron, Chromium đóng gói hoặc electron-builder.**
 
-> **Trạng thái kiểm thử:** Đã chạy đạt 2 bộ kiểm thử logic Node.js gốc và kiểm tra cú pháp JavaScript. Chưa build/chạy thử ứng dụng Windows thực tế tại môi trường hiện tại (không có Rust toolchain/MSVC/WebView2). Hãy build và thử trên máy Windows trước khi phát hành.
+> **Trạng thái kiểm thử:** Bản sửa AAC đã được build trên Windows và thử cắt hai đoạn từ một file AAC mang đuôi MP3; cần tiếp tục kiểm tra thao tác cắt qua giao diện và thử thực tế trước khi phát hành.
 
 ## 1. Cài môi trường trên Windows 10/11
 

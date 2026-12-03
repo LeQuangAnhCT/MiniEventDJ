@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod aac_to_mp3;
+
 use serde::Serialize;
 use serde_json::Value;
 use std::{fs, path::{Path, PathBuf}, sync::Mutex, time::{Duration, UNIX_EPOCH}};
@@ -178,8 +180,6 @@ async fn cut_mp3(app: AppHandle, source: String, start: f64, end: f64, file_name
     let mut dest = selected.into_path().map_err(|e| e.to_string())?;
     if !dest.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp3")) { dest.set_extension("mp3"); }
     if dest.exists() { return Err("File đích đã tồn tại. Hãy chọn tên mới để tránh ghi đè.".into()); }
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?.parent().ok_or("Không tìm thấy thư mục ứng dụng")?.join("mp3splt").join("mp3splt.exe");
-    if !exe.is_file() { return Err("Thiếu thư mục mp3splt bên cạnh MiniEventDJ.exe".into()); }
     let result = tauri::async_runtime::spawn_blocking(move || {
         let stamp = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
         let dir = std::env::temp_dir().join(format!("minieventdj-cut-{}-{stamp}", std::process::id()));
@@ -187,10 +187,21 @@ async fn cut_mp3(app: AppHandle, source: String, start: f64, end: f64, file_name
         let result = (|| -> Result<Option<String>, String> {
             let input = dir.join("input.mp3");
             fs::copy(&src, &input).map_err(|e| e.to_string())?;
-            let stamp = |seconds: f64| { let n = (seconds * 100.0).round() as u64; format!("{}.{:02}.{:02}", n / 6000, (n / 100) % 60, n % 100) };
-            let output = std::process::Command::new(&exe).current_dir(&dir).args(["-f", "-q", "-o", "output", "input.mp3", &stamp(start), &stamp(end)]).output().map_err(|e| format!("Không chạy được công cụ cắt: {e}"))?;
             let cut = dir.join("output.mp3");
-            if !output.status.success() || !cut.is_file() { return Err(format!("Không cắt được MP3: {}", String::from_utf8_lossy(&output.stderr))); }
+            let mut header = [0_u8; 12];
+            let read = std::io::Read::read(&mut fs::File::open(&input).map_err(|e| e.to_string())?, &mut header).map_err(|e| e.to_string())?;
+            if read >= 8 && &header[4..8] == b"ftyp" {
+                aac_to_mp3::convert_aac_segment(&input, &cut, start, end)?;
+            } else {
+                let exe = std::env::current_exe().map_err(|e| e.to_string())?.parent().ok_or("Không tìm thấy thư mục ứng dụng")?.join("mp3splt").join("mp3splt.exe");
+                if !exe.is_file() { return Err("Thiếu thư mục mp3splt bên cạnh MiniEventDJ.exe".into()); }
+                let stamp = |seconds: f64| { let n = (seconds * 100.0).round() as u64; format!("{}.{:02}.{:02}", n / 6000, (n / 100) % 60, n % 100) };
+                let mut command = std::process::Command::new(&exe);
+                command.current_dir(&dir).args(["-f", "-q", "-o", "output", "input.mp3", &stamp(start), &stamp(end)]);
+                #[cfg(windows)] { use std::os::windows::process::CommandExt; command.creation_flags(0x08000000); }
+                let output = command.output().map_err(|e| format!("Không chạy được công cụ cắt: {e}"))?;
+                if !output.status.success() || !cut.is_file() { return Err(format!("Không cắt được MP3: {}", String::from_utf8_lossy(&output.stderr))); }
+            }
             let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&dest).map_err(|e| e.to_string())?;
             if let Err(e) = std::io::copy(&mut fs::File::open(&cut).map_err(|e| e.to_string())?, &mut file) { drop(file); let _ = fs::remove_file(&dest); return Err(e.to_string()); }
             Ok(Some(dest.to_string_lossy().into_owned()))
