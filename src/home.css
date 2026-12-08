@@ -1,0 +1,289 @@
+/* home.css — Trang chủ sự kiện, bố cục bàn mixer kiểu T3B.
+   Đổi giao diện sáng/tối bằng các biến --dj-* bên dưới. */
+.dj-home.page{
+  --dj-bg:#efefef; --dj-bar:#f6f6f6; --dj-card:#f5f5f5; --dj-card-empty:#e3e3e3; --dj-line:#c9c9c9;
+  --dj-text:#1d1d1f; --dj-muted:#7b7b80; --dj-btn:#fff; --dj-btn-line:#bdbdbd; --dj-well:#fff;
+  --dj-green:#2fb457; --dj-green-line:#a9a9ae; --dj-yellow:#e7b52c; --dj-blue:#1d1d1f; --dj-red:#e5372f; --dj-accent:#1d1d1f;
+  width:100%;max-width:none;margin:0;height:100%;min-height:0;padding:0;gap:0;overflow:hidden;
+  background:var(--dj-bg);color:var(--dj-text)}
+.dj-home button{font:inherit;cursor:pointer;color:inherit}
+.dj-home svg{width:22px;height:22px;flex:none}
+
+/* ---------- Thanh công cụ ---------- */
+.dj-toolbar{display:flex;align-items:stretch;gap:6px;padding:6px 12px;background:var(--dj-bar);border-bottom:1px solid var(--dj-line)}
+.dj-tabs,.dj-tools{display:flex;gap:2px}
+.dj-sep{width:1px;margin:4px 8px;background:var(--dj-line)}
+.dj-toolbar .dj-stopall{margin-left:auto}
+.dj-tool{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-width:68px;padding:5px 10px;
+  background:transparent;border:1px solid transparent;border-radius:7px;color:#3a3a3c;font-size:11px;white-space:nowrap}
+.dj-tool:hover{background:#e6e6e8}
+.dj-tool.on{background:#e4e4e7;border-color:#c9c9ce;color:var(--dj-accent)}
+.dj-stopall{color:var(--dj-red)}
+.dj-stopall:hover{background:#fbe5e3}
+
+/* ---------- Dòng trạng thái ---------- */
+.dj-status{display:flex;justify-content:space-between;gap:16px;padding:4px 14px;font-size:11px;background:var(--dj-bar);border-bottom:1px solid var(--dj-line)}
+.dj-status-l{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#4a4a4d}
+.dj-status-r{white-space:nowrap;color:#b8741a;font-weight:700}
+
+/* ---------- Bàn mixer ---------- */
+.dj-board{flex:1 1 auto;min-height:0;overflow:auto;padding:10px 12px 12px}
+.dj-grid{display:grid;grid-template-columns:repeat(8,minmax(0,1fr)) minmax(120px,.85fr);grid-template-rows:repeat(2,minmax(0,1fr));gap:8px 10px;height:100%;min-height:560px;min-width:900px}
+.dj-ch,.dj-master{position:relative;display:flex;flex-direction:column;gap:5px;min-width:0;min-height:0;padding:6px 8px 8px;
+  background:var(--dj-card);border:1.5px solid var(--dj-line);border-radius:8px}
+.dj-ch.empty{background:var(--dj-card-empty);color:#9a9a9f}
+.dj-ch.loaded{border-color:var(--dj-green-line)}
+.dj-ch.selected{border-color:var(--dj-blue)}
+.dj-ch.active{border-color:var(--dj-yellow)}
+.dj-ch.playing{border-color:var(--dj-yellow);box-shadow:0 0 0 1px var(--dj-yellow) inset}
+.dj-ch-title{margin:0;font-size:12px;font-weight:600;line-height:1.2;color:inherit}
+.dj-master .dj-ch-title{text-align:center}
+.dj-ch-aux{display:flex;gap:4px;min-height:22px}
+.dj-aux{display:grid;place-items:center;width:26px;height:22px;padding:0;background:transparent;border:1px solid transparent;border-radius:5px;color:#55555a}
+.dj-aux svg{width:15px;height:15px}
+.dj-aux:not(:disabled):hover{background:#e6e6e8;border-color:var(--dj-btn-line)}
+.dj-aux:disabled{opacity:.4}
+
+.dj-mix{flex:1 1 auto;min-height:36px;display:flex;justify-content:center;gap:4px;padding:2px 0}
+.dj-fader{writing-mode:vertical-lr;direction:rtl;appearance:auto;-webkit-appearance:auto;width:26px;height:100%;min-height:0;margin:0;padding:0;accent-color:#8e8e93;background:none}
+.dj-scale{display:flex;flex-direction:column;justify-content:space-between;align-items:flex-end;padding:3px 0;font-size:10px;color:var(--dj-muted);font-variant-numeric:tabular-nums}
+.dj-meter{position:relative;flex:0 0 10px;overflow:hidden;background:#3a3a3d;border-radius:1px}
+.dj-meter i{position:absolute;left:0;right:0;bottom:0;display:block;background:#33c25f}
+.dj-meter i::after{content:'';position:absolute;inset:0;background:repeating-linear-gradient(to top,transparent 0,transparent 3px,#3a3a3d 3px,#3a3a3d 4px)}
+
+.dj-read{flex:none;display:flex;flex-direction:column;align-items:center;gap:1px;font-variant-numeric:tabular-nums;line-height:1.25}
+.dj-vol{font-size:11px;color:var(--dj-muted)}
+.dj-el{font-size:14px;font-weight:700;color:var(--dj-text)}
+.dj-ch.empty .dj-el{color:#a0a0a5}
+.dj-rem{font-size:12px;color:var(--dj-muted)}
+
+/* Ô cue: số phím + tên bài */
+.dj-cue{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;min-height:48px;padding:4px 6px;
+  background:var(--dj-btn);border:1px solid var(--dj-btn-line);border-radius:6px;color:var(--dj-text);overflow:hidden}
+.dj-cue kbd{border:0;padding:0;background:none;font:700 15px/1.1 inherit;color:inherit}
+.dj-cue span{max-width:100%;font-size:11px;line-height:1.2;text-align:center;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.dj-cue:not(:disabled):hover{background:#f1f1f3;border-color:#a9a9ae}
+.dj-cue:disabled{background:#ececee;border-color:#d4d4d8;color:#a0a0a5;cursor:default}
+.dj-ch.playing .dj-cue{background:var(--dj-green);border-color:var(--dj-green);color:#fff}
+
+.dj-ch-btns{flex:none;display:grid;grid-template-columns:1fr 1fr;gap:5px}
+.dj-ch-btns button,.dj-mute,.dj-cuebox button{height:26px;padding:0 4px;font-size:11px;background:var(--dj-btn);border:1px solid var(--dj-btn-line);border-radius:5px;color:var(--dj-text)}
+.dj-ch-btns button:not(:disabled):hover,.dj-mute:hover,.dj-cuebox button:not(:disabled):hover{background:#efeff1;border-color:#a9a9ae}
+.dj-ch-btns button:disabled,.dj-cuebox button:disabled{background:#ececee;border-color:#d4d4d8;color:#a8a8ad;cursor:default}
+.dj-seek{flex:none;width:100%;margin:0;height:14px;accent-color:var(--dj-blue)}
+
+/* ---------- Cột phải: GO / đang phát / cue / master ---------- */
+.dj-side-top{grid-column:9;grid-row:1;display:flex;flex-direction:column;gap:8px;min-height:0}
+.dj-go{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:64px;flex:0 0 auto;padding:8px;
+  background:#1d1d1f;border:1px solid #1d1d1f;border-radius:8px;color:#ffffff}
+.dj-go b{font-size:clamp(24px,3.4vh,34px);font-weight:800;letter-spacing:.04em;line-height:1}
+.dj-go small{max-width:100%;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dj-go:not(:disabled):hover{background:#333336}
+.dj-go:not(:disabled):active{transform:scale(.98)}
+.dj-go:disabled{background:#dcdcdf;border-color:#c9c9cd;color:#98989d;cursor:default}
+.dj-nowcard,.dj-cuebox{display:flex;flex-direction:column;gap:4px;padding:8px;background:var(--dj-card);border:1.5px solid var(--dj-line);border-radius:8px;min-width:0}
+.dj-nowcard small,.dj-cuebox small{font-size:10px;font-weight:700;letter-spacing:.1em;color:var(--dj-muted)}
+.dj-nowcard.live{border-color:var(--dj-yellow)}
+.dj-nowcard.live small{color:#b8741a}
+.dj-nowcard strong{font-size:13px;line-height:1.3;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.dj-now-time{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums}
+.dj-now-bar{height:4px;border-radius:2px;background:#d6d6da;overflow:hidden}
+.dj-now-bar i{display:block;height:100%;background:var(--dj-blue);transition:width .25s linear}
+.dj-cuebox span{font-size:12px;line-height:1.3;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.dj-master{grid-column:9;grid-row:2;background:#ececee}
+.dj-mute.on{background:var(--dj-red);border-color:var(--dj-red);color:#fff}
+.dj-mute{width:100%}
+.dj-read-master .dj-vol{font-size:13px;font-weight:700;color:var(--dj-text)}
+
+/* ---------- Màn hình cao ---------- */
+@media (min-height:850px){
+  .dj-ch-title{font-size:13px}.dj-el{font-size:16px}.dj-rem{font-size:13px}
+  .dj-cue{min-height:56px}.dj-cue kbd{font-size:18px}.dj-cue span{font-size:12px}
+  .dj-ch-btns button{height:30px;font-size:12px}
+  .dj-meter{flex-basis:12px}.dj-fader{width:30px}.dj-scale{font-size:11px}
+}
+@media (max-width:1100px){.dj-tool{min-width:56px;padding:5px 6px}.dj-tool span{font-size:10px}}
+@media (prefers-reduced-motion:reduce){.dj-now-bar i{transition:none}}
+/* ---------- Hàng nút tùy chọn dưới kênh: trạng thái · lặp · fade vào · fade ra · tắt tiếng ---------- */
+.dj-ch-ico{display:flex;align-items:center;justify-content:space-between;gap:2px;padding:2px 0 0}
+.dj-ch-ico svg{width:15px;height:15px}
+.dj-ch-ico button,.dj-state{display:grid;place-items:center;flex:1 1 0;height:24px;padding:0;background:transparent;border:0;border-radius:4px;color:#9a9aa0}
+.dj-ch-ico button:not(:disabled):hover{background:#e3e3e6;color:#333}
+.dj-ch-ico button.on{color:#1d1d1f;background:#e2e2e5}
+.dj-ch-ico button:disabled{opacity:.45;cursor:default}
+.dj-state.on{color:var(--dj-green)}
+.dj-ch.empty .dj-ch-ico{opacity:.6}
+.dj-cue{flex:none;min-height:46px}
+.dj-cue span{-webkit-line-clamp:2}
+.dj-fader{accent-color:#555}
+/* Tiết kiệm chiều cao: nút nghe thử nằm ngang hàng tên kênh */
+.dj-ch-aux{position:absolute;top:4px;right:6px;min-height:0}
+.dj-ch-title{padding-right:30px}
+.dj-scale{font-size:9px}
+.dj-read{gap:0}
+@media (min-height:850px){.dj-scale{font-size:10px}}
+@media (min-height:950px){.dj-mix{min-height:80px}}
+/* Trạng thái bật/tắt của hàng nút kênh rõ ràng hơn */
+.dj-ch-ico button{border:1px solid #cfcfd4;background:#fff;color:#8e8e93}
+.dj-ch-ico button.on{background:#1d1d1f;border-color:#1d1d1f;color:#fff}
+.dj-ch-ico button.on:hover{background:#333}
+.dj-ch-ico button:not(.on):not(:disabled):hover{background:#eef0f4;color:#333}
+.dj-ch-ico button:last-child.on{background:var(--dj-red);border-color:var(--dj-red)}
+.dj-ch-ico{gap:3px}
+/* =====================================================
+   FADER + METER kiểu T3B: rãnh mảnh, núm trắng có vạch, meter dB nền trắng
+   Meter sáng màu theo gain khi phát: xanh (< -18 dB) · vàng (-18 → -6 dB) · đỏ (> -6 dB)
+   ===================================================== */
+.dj-mix{gap:6px;padding:4px 2px 4px 6px;align-items:stretch;justify-content:center}
+.dj-fader{writing-mode:vertical-lr;direction:rtl;-webkit-appearance:none;appearance:none;background:transparent;
+  width:30px;height:100%;min-height:0;margin:0;padding:0;cursor:pointer;
+  /* vạch chia bên trái rãnh */
+  background-image:repeating-linear-gradient(to bottom,#9a9aa0 0 1px,transparent 1px 10%);
+  background-size:6px 100%;background-repeat:no-repeat;background-position:0 0}
+.dj-fader::-webkit-slider-runnable-track{width:6px;border-radius:3px;background:#c6c6cb;box-shadow:inset 1px 0 1px rgba(0,0,0,.18)}
+.dj-fader::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:26px;height:14px;margin-left:-10px;border-radius:3px;
+  border:1px solid #8a8a90;
+  background:linear-gradient(to bottom,transparent calc(50% - 1px),#6a6a70 calc(50% - 1px),#6a6a70 calc(50% + 1px),transparent calc(50% + 1px)),linear-gradient(#fff,#e9e9ec);
+  box-shadow:0 1px 2px rgba(0,0,0,.25)}
+.dj-fader:hover::-webkit-slider-thumb{border-color:#555}
+.dj-fader:disabled{cursor:default}
+.dj-fader:disabled::-webkit-slider-thumb{background:linear-gradient(#f3f3f4,#e4e4e6);border-color:#c4c4c8;box-shadow:none}
+
+/* Meter: nền màu theo vùng, phần chưa sáng bị phủ trắng */
+.dj-meter{position:relative;flex:0 0 9px;overflow:hidden;border:1px solid #9d9da3;border-radius:1px;
+  background:linear-gradient(to top,#2fb457 0,#2fb457 70%,#f3c623 70%,#f3c623 90%,#e5372f 90%,#e5372f 100%)}
+.dj-meter i{position:absolute;left:0;right:0;top:0;bottom:auto;display:block;background:#fff;transition:height .06s linear}
+/* vạch phân đoạn */
+.dj-meter::after{content:'';position:absolute;inset:0;pointer-events:none;
+  background:repeating-linear-gradient(to bottom,transparent 0 2px,rgba(255,255,255,.95) 2px 3px)}
+.dj-meter i::after{display:none}
+.dj-ch.empty .dj-meter{background:#e6e6e9}
+
+/* Thang dB bên phải meter */
+.dj-scale{position:relative;flex:0 0 22px;display:block;padding:0;font-size:9px;color:#707076;font-variant-numeric:tabular-nums}
+.dj-scale span{position:absolute;left:3px;transform:translateY(-50%);line-height:1}
+.dj-scale span:first-child{transform:translateY(0)}
+.dj-scale span:last-child{transform:translateY(-100%)}
+.dj-master .dj-fader{width:34px}
+@media (min-height:850px){.dj-scale{font-size:10px;flex-basis:26px}.dj-meter{flex-basis:10px}}
+@media (prefers-reduced-motion:reduce){.dj-meter i{transition:none}}.dj-scale .sub{display:none}
+@media (min-height:900px){.dj-scale .sub{display:block}}
+.dj-scale span{font-size:9px}
+/* Thanh trên chỉ còn trạng thái, căn phải */
+.topbar{justify-content:flex-end}
+
+/* READY nằm trong thanh chức năng, bên trái nút Dừng hết */
+.dj-toolbar #status{margin:auto 0 auto auto;align-self:center;flex:none}
+.dj-toolbar .dj-stopall{margin-left:10px}
+/* ===== Header dùng chung (component app-header) ===== */
+.workspace{--dj-bar:#f6f6f6;--dj-line:#c9c9c9;--dj-red:#e5372f;--dj-accent:#1d1d1f}
+.app-header{position:relative;z-index:3;flex:none}
+.app-header button{font:inherit;cursor:pointer;color:#3a3a3c}
+.app-header svg{width:22px;height:22px;flex:none}
+.app-header .dj-stopall{color:var(--dj-red)}
+.dj-tool.on{background:#e4e4e7;border-color:#c9c9ce;color:var(--dj-accent)}
+.dj-tool.on svg{color:var(--dj-accent)}
+.app-header #status{margin:auto 0 auto auto;align-self:center;flex:none}
+@media (max-width:1100px){.app-header .dj-tool{min-width:56px;padding:5px 6px}.app-header .dj-tool span{font-size:10px}}
+/* ---- Nút ba chấm + menu kênh ---- */
+.dj-ch-aux{display:flex;gap:2px}
+.dj-aux.open{background:#e3e3e6;border-color:#bdbdc2}
+.dj-menu{position:absolute;top:30px;right:4px;z-index:20;min-width:206px;padding:4px;background:#fff;border:1px solid #c9c9c9;border-radius:9px;
+  box-shadow:0 8px 24px rgba(0,0,0,.18)}
+.dj-menu button{display:flex;align-items:center;gap:9px;width:100%;height:34px;padding:0 10px;background:transparent;border:0;border-radius:6px;
+  color:#1d1d1f;font-size:12px;text-align:left;white-space:nowrap}
+.dj-menu button svg{width:16px;height:16px;flex:none}
+.dj-menu button:not(:disabled):hover{background:#eef0f4}
+.dj-menu button:disabled{color:#a8a8ad;cursor:default}
+.dj-menu button.danger:not(:disabled){color:#d12a22}
+.dj-menu button.danger:not(:disabled):hover{background:#fdeceb}
+.dj-ch:has(.dj-menu){z-index:15}
+.dj-ch.empty .dj-aux:not(:disabled){opacity:1}
+.dj-ch.empty .dj-more{opacity:1;color:#55555a}
+/* Nút xóa nhanh (×) cạnh nút ba chấm */
+.dj-del{color:#8e8e93}
+.dj-del:not(:disabled):hover{background:#fdeceb;border-color:#f0b5b1;color:#d12a22}
+.dj-ch.empty .dj-del{visibility:hidden}
+.dj-ch-aux{right:4px}
+/* Tên bài trong ô cue: luôn một dòng, bài dài tự chạy qua lại */
+.dj-cue{min-height:46px;max-height:56px}
+.dj-cue .dj-marq{display:block;width:100%;max-width:100%;overflow:hidden;white-space:nowrap;text-align:center;
+  -webkit-line-clamp:unset;-webkit-box-orient:initial;font-size:11px;line-height:1.35}
+.dj-marq em{display:inline-block;font-style:normal;white-space:nowrap}
+.dj-marq.run{text-align:left}
+.dj-marq.run em{animation:dj-marq var(--marq-time,6s) linear infinite alternate}
+@keyframes dj-marq{0%,12%{transform:translateX(0)}88%,100%{transform:translateX(var(--marq-dist,0))}}
+@media (prefers-reduced-motion:reduce){.dj-marq.run em{animation:none}.dj-marq.run{text-overflow:ellipsis}}
+/* ---- Kéo thả file nhạc từ Windows ---- */
+.dj-ch.droptarget{border-color:var(--dj-accent);box-shadow:0 0 0 2px rgba(29,29,31,.35) inset;background:#f0f0f2}
+.dj-dropzone{position:fixed;inset:0;z-index:60;display:grid;place-items:center;pointer-events:none;background:rgba(255,255,255,.28)}
+.dj-dropzone>div{position:fixed;bottom:56px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:6px;padding:26px 38px;background:#fff;border:2px dashed #1d1d1f;border-radius:16px;color:#1d1d1f;box-shadow:0 12px 40px rgba(0,0,0,.15)}
+.dj-dropzone svg{width:34px;height:34px;color:#1d1d1f}
+.dj-dropzone b{font-size:18px}
+.dj-dropzone small{font-size:12px;color:#6b6b70}
+/* Ô cue đang phát: đen/trắng thay cho màu xanh */
+.dj-ch.playing .dj-cue{background:#1d1d1f;border-color:#1d1d1f;color:#fff}
+.dj-ch.playing .dj-cue kbd,.dj-ch.playing .dj-cue .dj-marq{color:#fff}
+.dj-ch.playing .dj-cue:not(:disabled):hover{background:#2c2c2f}
+.dj-ch.active:not(.playing) .dj-cue{border-color:#1d1d1f;box-shadow:0 0 0 1px #1d1d1f inset}
+/* Kênh đang tắt dần (crossfade): giữ viền/ô cue mờ dần song song với kênh mới đang vào */
+.dj-ch,.dj-cue{transition:background .5s ease,border-color .5s ease,color .5s ease}
+.dj-ch.fadingout{border-color:var(--dj-yellow)}
+.dj-ch.fadingout .dj-cue{background:#6b6b70;border-color:#6b6b70;color:#fff}
+.dj-ch.fadingout .dj-cue kbd,.dj-ch.fadingout .dj-cue .dj-marq{color:#fff}
+.dj-meter i{transition:height .12s linear}
+/* GO: đen/trắng, không dùng màu xanh */
+.dj-go:disabled{background:#d9d9dd;border-color:#d9d9dd;color:#97979c}
+.dj-go small{opacity:.78}
+.dj-ch.loaded{border-color:#a9a9ae}
+.dj-ch.selected{border-color:#1d1d1f;box-shadow:0 0 0 1px #1d1d1f inset}
+
+/* Tiến độ chuẩn bị nhạc ở header (để biết app đang làm việc, không bị đơ) */
+.dj-preload{display:inline-flex;align-items:center;gap:8px;margin:auto 10px auto auto;align-self:center;padding:5px 12px;border:1px solid #c9c9ce;border-radius:999px;background:#fff;font-size:11px;font-weight:600;color:#3a3a3c;white-space:nowrap}
+.dj-preload i{width:12px;height:12px;border:2px solid #c9c9ce;border-top-color:#1d1d1f;border-radius:50%;animation:dj-spin .8s linear infinite}
+@keyframes dj-spin{to{transform:rotate(360deg)}}
+.app-header .dj-preload+#status{margin-left:0}
+@media (prefers-reduced-motion:reduce){.dj-preload i{animation:none}}
+/* Nút Bỏ khoảng lặng trên header: đẩy nhóm bên phải sang phải */
+.app-header .dj-trim{margin-left:auto}
+.app-header .dj-trim+.dj-preload,.app-header .dj-trim+#status{margin-left:8px}
+.app-header .dj-preload{margin-left:8px}
+.app-header #status{margin-left:8px}
+
+/* GO: chữ trắng trên nền đen (cần độ ưu tiên cao hơn .dj-home button) */
+.dj-home .dj-go{color:#fff}
+.dj-home .dj-go:disabled{color:#97979c}
+
+/* ---- Thanh tiến độ ngang: nhấn / kéo để đổi vị trí phát ---- */
+  box-shadow:0 1px 3px rgba(0,0,0,.3);pointer-events:none;opacity:0;transition:opacity .12s,transform .12s}
+/* Nút Phát/Tạm dừng/Tiếp tục không xuống dòng */
+.dj-ch-btns{grid-template-columns:1.4fr 1fr}
+.dj-ch-btns button{white-space:nowrap;padding:0 2px}
+
+/* Nút về đầu bài (thay nút Dừng) */
+.dj-ch-btns button svg{width:16px;height:16px}
+
+/* ---- Thanh tua ở giữa kênh: to và rõ hơn ---- */
+/* Kênh chưa phát cũng kéo được thanh: đặt điểm bắt đầu phát */
+/* ---- Thanh kéo đổi thứ tự kênh (ở đầu mỗi kênh, giữa) ---- */
+.dj-ch .dj-handle{position:absolute;top:0;left:50%;transform:translateX(-50%);z-index:4;width:46px;height:14px;padding:0;border:0;background:transparent;cursor:grab;touch-action:none;display:flex;align-items:center;justify-content:center}
+.dj-ch .dj-handle i{display:block;width:30px;height:4px;border-radius:2px;background:#b4b4ba;transition:background .12s,width .12s}
+.dj-ch .dj-handle:hover i,.dj-ch .dj-handle:focus-visible i{background:#1d1d1f;width:38px}
+.dj-ch .dj-handle:active{cursor:grabbing;transform:translateX(-50%)}
+.dj-ch.dragging{opacity:.55;border-style:dashed;border-color:#1d1d1f}
+.dj-ch.retarget{outline:2px dashed #1d1d1f;outline-offset:2px;background:#f0f0f2}
+.dj-reorder-ghost{position:fixed;z-index:80;padding:6px 12px;border-radius:8px;background:#1d1d1f;color:#fff;font-size:12px;font-weight:700;white-space:nowrap;pointer-events:none;box-shadow:0 6px 18px rgba(0,0,0,.25)}
+body:has(.dj-reorder-ghost){cursor:grabbing;user-select:none}
+.dj-ch-head{padding-top:6px}
+.dj-ch{padding-top:14px}
+.dj-ch-aux{top:10px}
+
+/* Thanh tua của kênh chưa phát: điểm bắt đầu riêng hiện màu xám đậm */
+.dj-seek.cue{accent-color:#8e8e93}
+.dj-seek:disabled{opacity:.35}
+
+/* Nhãn thời gian nổi phía trên thanh tua khi kéo */
+.dj-seek-wrap{position:relative;flex:none}
+.dj-seek-wrap .dj-seek{display:block}
+.dj-seek-tip{position:absolute;bottom:20px;transform:translateX(-50%);z-index:12;padding:3px 8px;border-radius:6px;background:#1d1d1f;color:#fff;font-size:11px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;pointer-events:none;box-shadow:0 4px 12px rgba(0,0,0,.25)}
+.dj-seek-tip::after{content:'';position:absolute;left:50%;bottom:-4px;margin-left:-4px;border:4px solid transparent;border-bottom:0;border-top-color:#1d1d1f}

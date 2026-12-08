@@ -1,7 +1,7 @@
 const $ = selector => document.querySelector(selector);
 const audioLogic = window.AudioControlLogic;
 // Bump whenever silence detection changes so old cue points are never reused.
-const analysisVersion = 5;
+const analysisVersion = 7;
 // Full decoding expands compressed audio dramatically. Keep the analysis bounded.
 const maxAnalysisBytes = 24 * 1024 * 1024;
 const maxUnknownDurationBytes = 8 * 1024 * 1024;
@@ -28,10 +28,10 @@ function sortLibrary() {
 }
 
 const state = Vue.reactive({
-  library: [], queue: [], selectedLibraryTrackId: null, selectedQueueTrackId: null,
+  interfaceMode: 'event', library: [], queue: [], selectedLibraryTrackId: null, selectedQueueTrackId: null,
   previewTrackId: null, playingTrackId: null, active: null, playbackState: 'stopped',
   previewAnalysis: null, activeAnalysis: null, audioCache: Vue.markRaw({}), sync: false, autoTrim: true,
-  pitch: true, tempo: 100, masterVolume: 100, previewVolume: 50, fadeDuration: .45, waveformMinutes: 30, panelSplit: .5, librarySort: 'name', librarySortDirection: 'asc',
+  pitch: true, tempo: 100, masterVolume: 100, previewVolume: 50, fadeDuration: 1, waveformMinutes: 30, panelSplit: .5, librarySort: 'name', librarySortDirection: 'asc',
   eq: { bands: [80, 250, 1000, 4000, 10000].map((frequency, i) => ({ frequency, gain: 0, q: 1, type: i === 0 ? 'lowshelf' : i === 4 ? 'highshelf' : 'peaking' })) }, outputMain: 'default', outputNext: 'default'
 });
 let activeDeck = new Audio();
@@ -40,7 +40,7 @@ const previewDeck = new Audio();
 previewDeck.preload = 'metadata';
 previewDeck.volume = .5;
 let previewToken = 0, previewLoadedPath = null, mainOutputApplied = null, previewFadeFrame = 0;
-let audioContext, outputLimiter, meterFrame = 0, visualDecayFrame = 0, visualRiseFrame = 0, waveformPulseFrame = 0, toastTimer, fadeTimer, draggedItem = null, volumeAdjusting = false, queuePointerDrag = null;
+let audioContext, outputLimiter, masterGainNode, meterFrame = 0, visualDecayFrame = 0, visualRiseFrame = 0, waveformPulseFrame = 0, toastTimer, fadeTimer, draggedItem = null, volumeAdjusting = false, queuePointerDrag = null;
 let spectrumFadeLevel = 0;
 const transitionGuard = new PlaybackTransitionGuard();
 let crossfadeTimer = 0;
@@ -72,10 +72,17 @@ analyzerWorker.onerror = error => {
 function getTrack(collection, path) { return collection.find(item => item.path === path) || null; }
 function getQueueTrack(path) { return getTrack(state.queue, path); }
 function cacheFor(path) { return state.audioCache[path] || null; }
-function saveSoon() { clearTimeout(saveSoon.timer); saveSoon.timer = setTimeout(saveState, 180); }
+// Khi đang phân tích hàng loạt bài thì gom các lần lưu lại (1,5 giây) để không ghi file liên tục.
+function saveSoon() { clearTimeout(saveSoon.timer); saveSoon.timer = setTimeout(saveState, (typeof backgroundPreload !== 'undefined' && backgroundPreload.running) ? 1500 : 180); }
+// Đồ thị sóng không còn hiển thị ở Trang chủ nên không lưu mảng peaks (giảm dung lượng lưu và thời gian ghi).
+function compactAudioCache() {
+  const cache = {};
+  for (const [path, entry] of Object.entries(state.audioCache || {})) cache[path] = { ...entry, peaks: [] };
+  return cache;
+}
 async function saveState() {
   await window.dj.saveState(JSON.parse(JSON.stringify({
-    library: state.library, queue: state.queue, audioCache: state.audioCache, tempo: state.tempo,
+    interfaceMode: state.interfaceMode, library: state.library, queue: state.queue, audioCache: compactAudioCache(), tempo: state.tempo,
     autoTrim: state.autoTrim, sync: state.sync, pitch: state.pitch, masterVolume: state.masterVolume, previewVolume: state.previewVolume, fadeDuration: state.fadeDuration, waveformMinutes: state.waveformMinutes, panelSplit: state.panelSplit, librarySort: state.librarySort, librarySortDirection: state.librarySortDirection, eq: state.eq, outputMain: state.outputMain, outputNext: state.outputNext
   })));
 }
@@ -96,6 +103,12 @@ function graphFor(deck) {
     outputLimiter.ratio.value = 20; outputLimiter.attack.value = .003; outputLimiter.release.value = .12;
     outputLimiter.connect(audioContext.destination);
   }
+  // Master là nút gain riêng đặt SAU từng kênh: kéo Master không đổi gain/meter của kênh.
+  if (!masterGainNode) {
+    masterGainNode = audioContext.createGain();
+    masterGainNode.gain.value = Math.max(0, Math.min(100, Number(state.masterVolume) || 0)) / 100;
+    masterGainNode.connect(outputLimiter);
+  }
   const source = audioContext.createMediaElementSource(deck);
   const filters = [audioContext.createBiquadFilter(), audioContext.createBiquadFilter(), audioContext.createBiquadFilter(), audioContext.createBiquadFilter(), audioContext.createBiquadFilter()];
   const headroom = audioContext.createGain(), makeup = audioContext.createGain(), gain = audioContext.createGain(), splitter = audioContext.createChannelSplitter(2);
@@ -106,13 +119,13 @@ function graphFor(deck) {
   // escape while the saved master/track volume is still being restored.
   gain.gain.value = 0;
   headroom.gain.value = .5; makeup.gain.value = 2;
-  let tail = source.connect(headroom); filters.forEach(filter => { tail = tail.connect(filter); }); tail.connect(makeup); makeup.connect(spectrum); makeup.connect(gain).connect(outputLimiter);
+  let tail = source.connect(headroom); filters.forEach(filter => { tail = tail.connect(filter); }); tail.connect(makeup); makeup.connect(spectrum); makeup.connect(gain).connect(masterGainNode);
   gain.connect(splitter); splitter.connect(left, 0); splitter.connect(right, 1);
   const graph = { headroom, makeup, gain, filters, spectrum, spectrumData: new Float32Array(spectrum.frequencyBinCount), left, right, leftData: new Uint8Array(left.fftSize), rightData: new Uint8Array(right.fftSize), peaks: [0, 0] };
   graphs.set(deck, graph); return graph;
 }
 function targetGain(track) {
-  const requested = ((track?.volume ?? 100) / 100) * (state.masterVolume / 100);
+  const requested = (track?.volume ?? 100) / 100;
   return Math.max(0, Math.min(OUTPUT_GAIN_CEILING, requested));
 }
 function applyTone() {
@@ -132,6 +145,12 @@ function setGain(deck, value, ramp = .04) {
   const gain = graphFor(deck).gain.gain, now = audioContext.currentTime;
   const safeValue = Math.max(0, Math.min(OUTPUT_GAIN_CEILING, value));
   gain.cancelScheduledValues(now); gain.setValueAtTime(gain.value, now); gain.linearRampToValueAtTime(safeValue, now + ramp);
+}
+// Bắt đầu từ im lặng rồi tăng dần lên mức bài (dùng sau khi nhảy qua khoảng lặng, để không bị 'giật' tiếng).
+function rampFromSilence(deck, seconds) {
+  const param = graphFor(deck).gain.gain, now = audioContext.currentTime;
+  param.cancelScheduledValues(now); param.setValueAtTime(0, now);
+  param.linearRampToValueAtTime(Math.min(OUTPUT_GAIN_CEILING, targetGain(state.active)), now + Math.max(.03, seconds));
 }
 function runAnalysisWorker(samples, sampleRate) {
   return new Promise((resolve, reject) => {
@@ -188,8 +207,11 @@ async function analyzeTrack(track) {
         const channel = Float32Array.from(compact.samples);
         result = await runAnalysisWorker(channel.buffer, compact.sampleRate);
         decodedDuration = duration || channel.length / compact.sampleRate;
-        // Coarse peaks are suited to waveform drawing, not precise automatic trim.
-        result.audibleStart = 0; result.audibleEnd = decodedDuration;
+        // Bài dài (> 5 phút) dùng mẫu đỉnh 100 mẫu/giây: vẫn đủ chính xác để bỏ khoảng lặng đầu/cuối/giữa bài.
+        // Lùi vào 0,1 giây ở đầu và 0,2 giây ở cuối để chắc chắn không cắt mất tiếng.
+        result.audibleStart = Math.max(0, (Number(result.audibleStart) || 0) - .1);
+        result.audibleEnd = Math.min(decodedDuration, (Number(result.audibleEnd) || decodedDuration) + .2);
+        result.silences = Array.isArray(result.silences) ? result.silences : [];
       } else {
         audioContext ??= new AudioContext();
         const raw = await window.dj.readAudio(track.path);
@@ -214,7 +236,7 @@ async function analyzeTrack(track) {
 }
 
 function drawWaveform() {
-  const canvas = $('#waveform'), rect = canvas.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+  const canvas = $('#waveform'); if (!canvas) return; const rect = canvas.getBoundingClientRect(), dpr = devicePixelRatio || 1;
   if (!rect.width || !rect.height) return;
   const pixelWidth = Math.max(1, Math.floor(rect.width * dpr)), pixelHeight = Math.max(1, Math.floor(rect.height * dpr));
   // Resetting dimensions clears a canvas, so resize only after a real layout/DPI change.
@@ -265,7 +287,7 @@ function updatePreviewHeader() {
  ui.previewProgress = duration > 0 ? Math.max(0, Math.min(100, cue / duration * 100)) : 0;
 }
 function drawPreviewWaveform() {
-  const canvas = $('#preview-waveform'), rect = canvas.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+  const canvas = $('#preview-waveform'); if (!canvas) return; const rect = canvas.getBoundingClientRect(), dpr = devicePixelRatio || 1;
   if (!rect.width || !rect.height) return;
   const pixelWidth = Math.max(1, Math.floor(rect.width * dpr)), pixelHeight = Math.max(1, Math.floor(rect.height * dpr));
   if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) { canvas.width = pixelWidth; canvas.height = pixelHeight; }
@@ -349,7 +371,8 @@ function applyTrimToActiveTrack() {
 async function prepareDeck(deck, item, start) {
   deck.src = fileUrl(item.path); deck.load();
   await new Promise((resolve, reject) => { deck.addEventListener('loadedmetadata', resolve, { once: true }); deck.addEventListener('error', () => reject(new Error('Không thể mở file nhạc')), { once: true }); });
-  deck.__trimEndHandled = false;
+  clearTimeout(deck.__pauseTimer);
+  deck.__trimEndHandled = false; deck.__endFade = false; deck.__gapFade = false;
   deck.currentTime = Math.min(Math.max(0, start), Math.max(0, deck.duration - .02)); deck.playbackRate = state.tempo / 100; deck.loop = Boolean(item.repeat);
 }
 function fadePreview(to, token, finish, durationSeconds = state.fadeDuration) {
@@ -409,6 +432,7 @@ async function playItem(item) {
   if (!item) return;
   const transitionToken = transitionGuard.begin();
   clearTimeout(crossfadeTimer);
+  clearTimeout(fadeTimer);
   const switching = state.active?.path !== item.path;
   try {
     setStatus('LOADING', 'loading');
@@ -430,20 +454,24 @@ async function playItem(item) {
       const now = audioContext.currentTime; const outgoingGain = graphFor(previous).gain.gain, incomingGain = graphFor(incoming).gain.gain;
       outgoingGain.cancelScheduledValues(now); incomingGain.cancelScheduledValues(now);
       outgoingGain.setValueAtTime(outgoingGain.value, now); incomingGain.setValueAtTime(0, now);
-      outgoingGain.linearRampToValueAtTime(0, now + state.fadeDuration); incomingGain.linearRampToValueAtTime(targetGain(item), now + state.fadeDuration);
+      const fadeOutTime = fadeOutFor(state.active), fadeInTime = fadeInFor(item);
+      outgoingGain.linearRampToValueAtTime(0, now + fadeOutTime); incomingGain.linearRampToValueAtTime(targetGain(item), now + fadeInTime);
+      // Kênh cũ vẫn hiện meter/viền đang giảm dần song song với kênh mới đang tăng dần (bất đồng bộ).
+      eventUi.outPath = state.active?.path || null; eventUi.outLeft = eventUi.outRight = 0;
       crossfadeTimer = transitionGuard.schedule(transitionToken, () => {
         previous.pause(); previous.currentTime = 0;
-      }, state.fadeDuration * 1000 + 30);
+        eventUi.outPath = null; eventUi.outLeft = eventUi.outRight = 0;
+      }, Math.max(fadeInTime, fadeOutTime) * 1000 + 30);
       activeDeck = incoming; standbyDeck = previous;
     } else {
       await prepareDeck(activeDeck, item, start);
       if (!transitionGuard.isCurrent(transitionToken)) return;
       setGain(activeDeck, 0, .01); await activeDeck.play();
       if (!transitionGuard.isCurrent(transitionToken)) { activeDeck.pause(); return; }
-      setGain(activeDeck, targetGain(item), state.fadeDuration);
+      setGain(activeDeck, targetGain(item), fadeInFor(item));
     }
     if (!transitionGuard.isCurrent(transitionToken)) return;
-    state.active = item; state.activeAnalysis = analysis; state.playingTrackId = item.path; state.previewTrackId = null; state.previewAnalysis = null; state.playbackState = 'playing';
+    state.active = item; eventUi.meterPath = item.path; state.activeAnalysis = analysis; state.playingTrackId = item.path; state.previewTrackId = null; state.previewAnalysis = null; state.playbackState = 'playing';
     state.selectedQueueTrackId = item.path; setStatus('PLAYING', 'playing'); renderControls(); updateWaveHeader(); updatePreviewHeader(); drawWaveform(); drawPreviewWaveform(); startMeter(); saveSoon(); toast(`Đang phát: ${item.name}`);
     void showNextPreview(item.path);
   } catch (error) {
@@ -455,16 +483,24 @@ async function playItem(item) {
 }
 async function resumePlayback() {
   if (!state.active) return;
-  try { clearTimeout(fadeTimer); audioContext ??= new AudioContext(); await restoreMainOutput(); await audioContext.resume(); applyTone(); activeDeck.playbackRate = state.tempo / 100; setGain(activeDeck, 0, .01); await activeDeck.play(); setGain(activeDeck, targetGain(state.active), state.fadeDuration); state.playbackState = 'playing'; setStatus('PLAYING', 'playing'); renderControls(); startMeter(); toast('Đã tiếp tục phát'); }
+  activeDeck.__endFade = false; activeDeck.__gapFade = false;
+  const resumeToken = transitionGuard.begin();
+  try { clearTimeout(fadeTimer); audioContext ??= new AudioContext(); await restoreMainOutput(); await audioContext.resume(); if (!transitionGuard.isCurrent(resumeToken)) return; applyTone(); activeDeck.playbackRate = state.tempo / 100; setGain(activeDeck, 0, .01); await activeDeck.play(); if (!transitionGuard.isCurrent(resumeToken)) return; setGain(activeDeck, targetGain(state.active), fadeInFor(state.active)); state.playbackState = 'playing'; setStatus('PLAYING', 'playing'); renderControls(); startMeter(); toast('Đã tiếp tục phát'); }
   catch { toast('Không thể tiếp tục phát'); }
 }
+// Fade riêng từng bài: tắt fade-in/fade-out ở hàng nút của kênh thì vào/ra ngay.
+// Bật fade: tối thiểu 1 giây để nghe rõ sự khác biệt; tắt fade: vào/ra gần như tức thì.
+function fadeInFor(item) { return item?.fadeIn === false ? .03 : Math.max(state.fadeDuration, 1); }
+function fadeOutFor(item) { return item?.fadeOut === false ? .03 : Math.max(state.fadeDuration, 1); }
 function pausePlayback(notify = true) {
   if (!state.active) return;
   transitionGuard.begin(); clearTimeout(crossfadeTimer);
-  clearTimeout(fadeTimer); audioContext ??= new AudioContext(); setGain(activeDeck, 0, state.fadeDuration);
-  beginVisualDecay(state.fadeDuration);
+  const fadeOut = fadeOutFor(state.active);
+  clearTimeout(fadeTimer); audioContext ??= new AudioContext(); setGain(activeDeck, 0, fadeOut);
+  beginVisualDecay(fadeOut);
   state.playbackState = 'paused'; setStatus('PAUSED', 'paused'); renderControls(); if (notify) toast('Đã tạm dừng');
-  fadeTimer = setTimeout(() => { activeDeck.pause(); stopMeter(); saveSoon(); }, state.fadeDuration * 1000 + 15);
+  if (typeof startEventMeterDecay === 'function') startEventMeterDecay();
+  fadeTimer = setTimeout(() => { activeDeck.pause(); stopMeter(); saveSoon(); }, fadeOut * 1000 + 15);
 }
 function restartTrack() {
   if (!state.active) return;
@@ -581,7 +617,7 @@ async function runLibraryPreload() {
     const track = backgroundPreload.queue.shift();
     if (!track) continue;
     const position = backgroundPreload.completed + 1;
-    toast(`Đang tải sóng ${position}/${backgroundPreload.total}: ${track.name}`);
+    ui.preloadText = `Đang chuẩn bị nhạc ${position}/${backgroundPreload.total}`;
     await waitForIdle();
     try {
       const analysis = await analyzeTrack(track);
@@ -595,6 +631,7 @@ async function runLibraryPreload() {
     // Return a little time to drawing, user input, and the audio engine before the next file.
     await wait(180);
   }
+  ui.preloadText = '';
   if (backgroundPreload.completed) toast(limitedCount ? `Đã thêm nhạc; ${limitedCount} bài dài không tạo sóng để tiết kiệm bộ nhớ` : `Đã tải sẵn ${backgroundPreload.completed}/${backgroundPreload.total} bài`, limitedCount ? 5000 : 1800);
   backgroundPreload.running = false; backgroundPreload.completed = 0; backgroundPreload.total = 0;
 }
@@ -603,7 +640,7 @@ function addToLibrary(paths) {
   const added = paths.filter(path => !have.has(path)).map(makeTrack);
   state.library.push(...added); sortLibrary(); saveSoon();
   if (added.length) queueLibraryPreload(added);
-  toast(added.length ? `Đã thêm ${added.length} bài, đang tải sóng nền` : 'Các bài này đã có trong thư viện');
+  toast(added.length ? `Đã thêm ${added.length} bài, đang chuẩn bị nền` : 'Các bài này đã có trong thư viện');
 }
 
 function panelSplitBounds() {
@@ -657,6 +694,7 @@ function enablePanelSplitter() {
 
 function rms(data) { let total = 0; for (const item of data) { const n = (item - 128) / 128; total += n * n; } return Math.sqrt(total / data.length); }
 function drawMeter(leftValue, rightValue) {
+  if (isEventHome()) { updateEventMeters(leftValue, rightValue); return; }
   // The two independent channel values are derived from the existing audio graph.
   // The meter is white/gray at rest. Only lit segments above 70% turn red;
   // the red is a visual warning, not an audio limiter or clipping detector.
@@ -687,6 +725,11 @@ function meterLoop() {
   if (state.playbackState !== 'playing') { meterFrame = 0; beginVisualDecay(); return; }
   const graph = graphFor(activeDeck); graph.left.getByteTimeDomainData(graph.leftData); graph.right.getByteTimeDomainData(graph.rightData);
   const left = rms(graph.leftData), right = rms(graph.rightData); graph.peaks[0] = Math.max(left, graph.peaks[0] * .92); graph.peaks[1] = Math.max(right, graph.peaks[1] * .92);
+  if (eventUi.outPath && graphs.has(standbyDeck)) {
+    const out = graphs.get(standbyDeck); out.left.getByteTimeDomainData(out.leftData); out.right.getByteTimeDomainData(out.rightData);
+    out.peaks[0] = Math.max(rms(out.leftData), out.peaks[0] * .92); out.peaks[1] = Math.max(rms(out.rightData), out.peaks[1] * .92);
+    eventUi.outLeft = Math.min(1, out.peaks[0] * 1.65); eventUi.outRight = Math.min(1, out.peaks[1] * 1.65);
+  }
   drawMeter(Math.min(1, graph.peaks[0] * 1.65), Math.min(1, graph.peaks[1] * 1.65)); meterFrame = requestAnimationFrame(meterLoop);
 }
 function beginVisualDecay(durationSeconds = state.fadeDuration) {
@@ -720,16 +763,23 @@ function beginVisualRise(durationSeconds = state.fadeDuration) {
 }
 function pulseWaveform() {
   if (state.playbackState !== 'playing') { waveformPulseFrame = 0; drawWaveform(); drawPreviewWaveform(); return; }
-  if (ui.page === 'player') { if (state.activeAnalysis?.peaks?.length) drawWaveform(); if (state.previewAnalysis?.peaks?.length) drawPreviewWaveform(); }
+  if (ui.page === 'player' && !isEventHome()) { if (state.activeAnalysis?.peaks?.length) drawWaveform(); if (state.previewAnalysis?.peaks?.length) drawPreviewWaveform(); }
   waveformPulseFrame = requestAnimationFrame(pulseWaveform);
 }
 function startWaveformPulse() { if (!waveformPulseFrame) waveformPulseFrame = requestAnimationFrame(pulseWaveform); }
 function stopWaveformPulse() { if (waveformPulseFrame) cancelAnimationFrame(waveformPulseFrame); waveformPulseFrame = 0; }
 function startMeter() { beginVisualRise(state.fadeDuration); if (!meterFrame) meterFrame = requestAnimationFrame(meterLoop); startWaveformPulse(); if (!eqFrame && (ui.page === 'player' || ui.page === 'eq')) eqFrame = requestAnimationFrame(eqLoop); }
-function stopMeter() { if (meterFrame) cancelAnimationFrame(meterFrame); meterFrame = 0; stopWaveformPulse(); }
+function stopMeter() { if (meterFrame) cancelAnimationFrame(meterFrame); meterFrame = 0; stopWaveformPulse(); if (typeof startEventMeterDecay === 'function') startEventMeterDecay(); }
 
 function advanceQueueAfter(deck) {
   if (deck !== activeDeck) return;
+  // Kênh đang bật lặp lại: quay về đầu bài (cả khi cắt khoảng lặng cuối bài), không chuyển bài.
+  if (state.active?.repeat) {
+    deck.__trimEndHandled = false;
+    deck.currentTime = cuePositionFor(state.active, state.activeAnalysis);
+    if (deck.paused) deck.play().catch(() => {});
+    return;
+  }
   const next = nextQueueItem(state.active?.path);
   if (!next) return stopPlayback();
   if (next.path === state.active?.path) {
@@ -748,6 +798,32 @@ function wireDeck(deck) {
       deck.__trimEndHandled = true;
       deck.currentTime = trimEnd;
       advanceQueueAfter(deck);
+    }
+    const playing = state.playbackState === 'playing';
+    // Fade ra trước điểm kết thúc của bài (cuối bài, hoặc điểm đã cắt khoảng lặng) để bài khép lại êm, không bị cắt cụt.
+    const fadeOutTime = fadeOutFor(state.active), fadeInTime = fadeInFor(state.active);
+    const endPoint = (state.autoTrim && trimEnd > 0) ? trimEnd : deck.duration;
+    if (playing && !state.active?.repeat && Number.isFinite(endPoint) && endPoint > 0 && !deck.seeking) {
+      const remaining = endPoint - deck.currentTime;
+      if (!deck.__endFade && remaining > 0 && remaining <= fadeOutTime + .3 && deck.currentTime > 1) {
+        deck.__endFade = true; setGain(deck, 0, Math.max(.05, remaining));
+      } else if (deck.__endFade && remaining > fadeOutTime + .8) {
+        deck.__endFade = false; setGain(deck, targetGain(state.active), .12);
+      }
+    }
+    // Tự nhảy qua khoảng lặng giữa bài (>= 2,5 giây không có tiếng): fade ra trước khoảng lặng, fade vào sau khi nhảy.
+    const gaps = state.activeAnalysis?.silences;
+    if (state.autoTrim && gaps?.length && playing && !deck.seeking) {
+      const now = deck.currentTime, gapFadeOut = Math.min(.6, fadeOutTime), gapFadeIn = Math.min(.8, fadeInTime);
+      const inside = gaps.find(range => now >= range[0] + .12 && now < range[1] - .35);
+      if (inside) {
+        deck.currentTime = inside[1] - .15; deck.__gapFade = false; updateTime(deck.currentTime);
+        rampFromSilence(deck, gapFadeIn);
+      } else {
+        const upcoming = gaps.find(range => now < range[0] && range[0] - now <= gapFadeOut + .3);
+        if (upcoming && !deck.__gapFade) { deck.__gapFade = true; deck.__gapFadeAt = upcoming[0]; setGain(deck, 0, Math.max(.05, upcoming[0] - now)); }
+        else if (deck.__gapFade && !(now > deck.__gapFadeAt - 1.2 && now < deck.__gapFadeAt + .2)) { deck.__gapFade = false; setGain(deck, targetGain(state.active), .12); }
+      }
     }
   });
   deck.addEventListener('ended', () => {
@@ -779,7 +855,7 @@ function drawMp3EditWaveform() {
   canvas.width = Math.round(rect.width * dpr); canvas.height = Math.round(rect.height * dpr);
   const ctx = canvas.getContext('2d'); ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,rect.width,rect.height);
   const count = Math.max(1, Math.floor(rect.width / 2));
-  ctx.fillStyle = '#aaa';
+  ctx.fillStyle = '#555555';
   for (let i = 0; i < count && mp3WavePeaks.length; i++) {
     const from = Math.floor(i * mp3WavePeaks.length / count), to = Math.max(from + 1, Math.floor((i + 1) * mp3WavePeaks.length / count));
     let peak = 0; for (let j = from; j < Math.min(to, mp3WavePeaks.length); j++) peak = Math.max(peak, mp3WavePeaks[j]);
@@ -914,7 +990,7 @@ function drawPlayerSpectrum() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, rect.width, rect.height);
   const w = rect.width, h = rect.height, left = 1, top = 1, plotW = Math.max(1, w - 2), plotH = Math.max(1, h - 15);
   const xFor = freq => left + Math.log10(freq / 20) / 3 * plotW;
-  ctx.strokeStyle = 'rgba(186,186,186,.19)'; ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(69,69,69,.19)'; ctx.lineWidth = 1;
   ctx.strokeRect(left + .5, top + .5, plotW - 1, plotH - 1);
   ctx.beginPath();
   for (let row = 1; row <= 4; row++) {const y = top + row * plotH / 5;ctx.moveTo(left,y);ctx.lineTo(left + plotW,y);}
@@ -922,7 +998,7 @@ function drawPlayerSpectrum() {
     const x = xFor(freq); ctx.moveTo(x, top); ctx.lineTo(x, top + plotH);
   });
   ctx.stroke();
-  ctx.fillStyle = '#a3a3a3';ctx.font = '9px system-ui';
+  ctx.fillStyle = '#5c5c5c';ctx.font = '9px system-ui';
   [[20,'20'],[100,'100'],[1000,'1k'],[10000,'10k'],[20000,'20k']].forEach(([freq,label],index) => {
     ctx.textAlign = index===0?'left':index===4?'right':'center';ctx.fillText(label,xFor(freq),h-2);
   });
@@ -945,7 +1021,7 @@ function drawPlayerSpectrum() {
     const level = Math.max(0,Math.min(1,(db+100)/84)) * visualLevel;
     const lit = Math.round(level * segmentCount);
     for (let j = 0; j < lit; j++) {
-      ctx.fillStyle = j > 8 ? '#ffffff' : '#e5e5e5';
+      ctx.fillStyle = j > 8 ? '#000000' : '#1a1a1a';
       const x = left + i*barW + Math.max(1,barW*.13);
       const y = top + plotH - (j+1)*segmentH + spacing/2;
       ctx.fillRect(x,y,Math.max(1,barW*.73),Math.max(1,segmentH-spacing));
@@ -953,6 +1029,7 @@ function drawPlayerSpectrum() {
   }
 }
 function drawEqCurve() {
+  if (isEventHome()) return;
   if (!ui.eqOpen) { if (ui.page === 'player') drawPlayerSpectrum(); return; }
   const canvas = $('#eq-curve'); if (!canvas) return;
   const rect = canvas.getBoundingClientRect(), dpr = devicePixelRatio || 1;
@@ -962,11 +1039,11 @@ function drawEqCurve() {
   const ctx = canvas.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const w = rect.width, h = rect.height, { pad, innerW, innerH, xFor, yFor } = eqCurveMetrics(canvas);
   const logMin = Math.log10(20), logSpan = Math.log10(20000) - logMin;
-  ctx.fillStyle = '#0c0d0e'; ctx.fillRect(0, 0, w, h);
-  ctx.strokeStyle = 'rgba(210,214,215,.18)'; ctx.lineWidth = 1;
+  ctx.fillStyle = '#f3f2f1'; ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = 'rgba(45,41,40,.18)'; ctx.lineWidth = 1;
   for (let db = -12; db <= 12; db += 3) { const y = yFor(db); ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(w - pad.right, y); ctx.stroke(); }
   [20,30,40,50,60,80,100,200,300,400,500,600,800,1000,2000,3000,4000,5000,6000,8000,10000,20000].forEach(freq => { const x = xFor(freq); ctx.beginPath(); ctx.moveTo(x, pad.top); ctx.lineTo(x, h - pad.bottom); ctx.stroke(); });
-  ctx.strokeStyle = 'rgba(255,255,255,.52)'; ctx.beginPath(); ctx.moveTo(pad.left, yFor(0)); ctx.lineTo(w - pad.right, yFor(0)); ctx.stroke();
+  ctx.strokeStyle = 'rgba(0,0,0,.52)'; ctx.beginPath(); ctx.moveTo(pad.left, yFor(0)); ctx.lineTo(w - pad.right, yFor(0)); ctx.stroke();
   const graph = graphs.get(activeDeck);
   // Live spectrum behind the EQ response. This is intentionally separate
   // from the white filter-response line, so playback remains visible while
@@ -991,20 +1068,20 @@ function drawEqCurve() {
     ctx.beginPath(); ctx.moveTo(pad.left, h - pad.bottom); ctx.lineTo(points[0].x, points[0].y);
     for (let i = 1; i < points.length - 1; i++) ctx.quadraticCurveTo(points[i].x, points[i].y, (points[i].x + points[i + 1].x) / 2, (points[i].y + points[i + 1].y) / 2);
     ctx.lineTo(points[points.length - 1].x, points[points.length - 1].y);
-    ctx.lineTo(w - pad.right, h - pad.bottom); ctx.closePath(); ctx.fillStyle = 'rgba(245,245,245,.10)'; ctx.fill(); ctx.strokeStyle = 'rgba(245,245,245,.58)'; ctx.stroke();
+    ctx.lineTo(w - pad.right, h - pad.bottom); ctx.closePath(); ctx.fillStyle = 'rgba(10,10,10,.10)'; ctx.fill(); ctx.strokeStyle = 'rgba(10,10,10,.58)'; ctx.stroke();
   }
   const count = Math.max(2, Math.floor(innerW) + 1), frequencies = new Float32Array(count), response = new Float32Array(count), magnitude = new Float32Array(count), phase = new Float32Array(count);
   for (let i = 0; i < count; i++) frequencies[i] = Math.min(10 ** (logMin + i / (count - 1) * logSpan), (audioContext?.sampleRate || 44100) / 2);
   if (graph) graph.filters.forEach(filter => { filter.getFrequencyResponse(frequencies, magnitude, phase); for (let i = 0; i < count; i++) response[i] += 20 * Math.log10(Math.max(magnitude[i], 0.000001)); });
   const responseAt = i => response[i];
   ctx.beginPath(); for (let i = 0; i < count; i++) { const x = pad.left + i / (count - 1) * innerW, y = yFor(responseAt(i)); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
-  ctx.lineTo(w - pad.right, yFor(0)); ctx.lineTo(pad.left, yFor(0)); ctx.closePath(); ctx.fillStyle = 'rgba(255,255,255,.27)'; ctx.fill();
-  ctx.beginPath(); for (let i = 0; i < count; i++) { const x = pad.left + i / (count - 1) * innerW, y = yFor(responseAt(i)); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } ctx.strokeStyle = '#f1f1f1'; ctx.lineWidth = 1.5; ctx.stroke();
-  const colors = ['#bdbdbd','#d9d9d9','#f8f8f8','#a6a6a6','#e5e5e5'];
+  ctx.lineTo(w - pad.right, yFor(0)); ctx.lineTo(pad.left, yFor(0)); ctx.closePath(); ctx.fillStyle = 'rgba(0,0,0,.27)'; ctx.fill();
+  ctx.beginPath(); for (let i = 0; i < count; i++) { const x = pad.left + i / (count - 1) * innerW, y = yFor(responseAt(i)); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } ctx.strokeStyle = '#0e0e0e'; ctx.lineWidth = 1.5; ctx.stroke();
+  const colors = ['#424242','#262626','#070707','#595959','#1a1a1a'];
   state.eq.bands.forEach((band, index) => {
     const x = xFor(band.frequency), y = yFor(band.type === 'highpass' || band.type === 'lowpass' ? 0 : band.gain);
     ctx.fillStyle = colors[index]; ctx.beginPath(); ctx.arc(x, y, ui.eqSelected === index ? 13 : 11, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#0c0d0e'; ctx.lineWidth = 2; ctx.stroke(); ctx.fillStyle = '#111'; ctx.font = 'bold 11px system-ui'; ctx.textAlign = 'center'; ctx.fillText(String(index + 1), x, y + 4);
+    ctx.strokeStyle = '#f3f2f1'; ctx.lineWidth = 2; ctx.stroke(); ctx.fillStyle = '#eeeeee'; ctx.font = 'bold 11px system-ui'; ctx.textAlign = 'center'; ctx.fillText(String(index + 1), x, y + 4);
     if (ui.eqSelected === index) {
       const isCut = band.type === 'highpass' || band.type === 'lowpass';
       const isShelf = band.type === 'lowshelf' || band.type === 'highshelf';
@@ -1013,8 +1090,8 @@ function drawEqCurve() {
       const label = `${frequency}  ·  ${level}${isShelf ? '' : `  ·  Q ${band.q.toFixed(1)}`}`;
       ctx.font = '600 11px system-ui';
       const boxWidth = ctx.measureText(label).width + 16, boxX = Math.max(2, Math.min(w - boxWidth - 2, x - boxWidth / 2)), boxY = Math.max(2, y - 37);
-      ctx.fillStyle = '#282828'; ctx.fillRect(boxX, boxY, boxWidth, 22);
-      ctx.fillStyle = '#f7f7f7'; ctx.textAlign = 'left'; ctx.fillText(label, boxX + 8, boxY + 15);
+      ctx.fillStyle = '#d7d7d7'; ctx.fillRect(boxX, boxY, boxWidth, 22);
+      ctx.fillStyle = '#080808'; ctx.textAlign = 'left'; ctx.fillText(label, boxX + 8, boxY + 15);
     }
   });
 }
@@ -1241,7 +1318,244 @@ const QueueList = {
   setup() { return { state, formatTime, previewQueue, playItem, dragQueue, beginQueuePointerDrag, endQueueDrag, clearQueueDropHint, overQueue, dropQueue, dropQueueEnd, lockVolume, setTrackVolume, removeFromQueue }; },
   template: document.querySelector('#queue-list-template').innerHTML
 };
-Vue.createApp({components:{QueueList},setup(){return {state,ui,mp3Edit,chooseMp3Edit,previewMp3Cut,saveMp3Cut,beginMp3WaveDrag,moveMp3WaveDrag,endMp3WaveDrag,cancelMp3WaveDrag,setPage,goToHome,openEq,goToQueue,openLibrarySearch,toggleSidebar,libraryItems,queueItems,playerQueueItems,previewTrack,formatTime,togglePlay,togglePreview,setPreviewVolume,restartTrack,playPreviousTrack,playNextTrack,toggleRepeat,addFiles,addFolder,queueSelected,clearLibrary,clearQueue,toggleTrim,setMasterVolume,setFade,setWaveformMinutes,setTempo,selectLibrary,setLibrarySort,pinTrack,dragLibrary,dragQueue,overQueue,dropQueue,lockVolume,setTrackVolume,addToQueue,previewQueue,playItem,removeFromQueue,seekActiveBy,seekLongTrackTo,beginLongTrackSeek,moveLongTrackSeek,endLongTrackSeek,cancelLongTrackSeek,drawEqCurve,setEqParameter,wheelEqParameter,beginEqDrag,moveEqDrag,endEqDrag,setOutput,refreshOutputDevices,requestAudioDevices,pickAudioDevice};},template:document.querySelector('#app-template').innerHTML}).mount('#app');
+
+/* Event Home: alternate view of the existing queue. */
+const eventKeys = ['1','2','3','4','5','6','7','8','9','0','Q','W','E','R','T','Y'];
+const eventUi = Vue.reactive({reorderFrom:null,reorderTo:null,reorderX:0,reorderY:0,meterPath:null,outPath:null,outLeft:0,outRight:0,seeking:null,seekValue:0,dragOver:false,dragIndex:null,menuSlot:null,bank:0,left:0,right:0,masterLeft:0,masterRight:0,mutedFrom:null});
+const eventBanks = Vue.computed(()=>Math.max(1,Math.ceil(state.queue.length/16)));
+const eventChannels = Vue.computed(()=>Array.from({length:16},(_,i)=>({slot:i,index:eventUi.bank*16+i,key:eventKeys[i],item:state.queue[eventUi.bank*16+i]||null})));
+const eventNext = Vue.computed(()=>getQueueTrack(state.previewTrackId)||nextQueueItem(state.active?.path));
+Vue.watch(eventBanks,count=>{eventUi.bank=Math.min(eventUi.bank,count-1);});
+function isEventHome(){return state.interfaceMode==='event'&&ui.page==='player'&&!ui.queueFocus&&!ui.eqOpen;}
+function setInterfaceMode(value){state.interfaceMode=value==='event'?'event':'classic';saveSoon();Vue.nextTick(()=>{drawWaveform();drawPreviewWaveform();drawEqCurve();});}
+function eventBankStep(delta){eventUi.bank=Math.max(0,Math.min(eventBanks.value-1,eventUi.bank+delta));}
+function eventIsActive(item){return !!item&&state.active?.path===item.path;}
+function eventIsPlaying(item){return eventIsActive(item)&&state.playbackState==='playing';}
+function eventElapsed(item){if(!eventIsActive(item))return 0;const parts=ui.time.split(' / ')[0].split(':').map(Number);return parts[0]*60+parts[1]||0;}
+function eventRemaining(item){const duration=eventIsActive(item)&&Number.isFinite(activeDeck.duration)?activeDeck.duration:item?.duration||0;return formatTime(Math.max(0,duration-eventElapsed(item)));}
+function eventToggle(item){if(!item||ui.statusKind==='loading')return;if(eventIsPlaying(item)){standbyDeck.pause();pausePlayback();}else if(eventIsActive(item)){void resumePlayback();}else{void playItem(item);}}
+function eventStopAll(){
+  transitionGuard.begin();clearTimeout(crossfadeTimer);clearTimeout(fadeTimer);stopPreview();
+  for(const deck of [activeDeck,standbyDeck]){deck.pause();if(graphs.has(deck))setGain(deck,0,.01);if(deck.readyState>=1)deck.currentTime=0;}
+  state.active=null;state.activeAnalysis=null;state.playingTrackId=null;state.playbackState='stopped';state.previewTrackId=null;state.previewAnalysis=null;
+  stopMeter();setStatus('READY','stopped');renderControls();ui.time='00:00 / 00:00';ui.playbackProgress=0;
+  updatePreviewHeader();drawWaveform();drawPreviewWaveform();drawMeter(0,0);saveSoon();
+}
+// Nút ở khung phát: QUAY VỀ ĐẦU BÀI NGAY (thanh tiến độ và thời gian về đầu lập tức), còn âm thanh đang phát thì fade ra song song.
+// Bài được nạp lại ở deck còn lại tại điểm bắt đầu (sẵn sàng phát lại từ đầu); deck cũ tiếp tục fade ra rồi tự dừng.
+async function eventRewind(item){
+  if(!eventIsActive(item))return;
+  stopPreview();
+  const start=cuePositionFor(item,state.activeAnalysis);
+  const wasPlaying=state.playbackState==='playing';
+  if(!wasPlaying){
+    activeDeck.__endFade=false;activeDeck.__gapFade=false;activeDeck.__trimEndHandled=false;
+    activeDeck.currentTime=start;updateTime(start);drawWaveform();toast('Về đầu bài: '+item.name);return;
+  }
+  const fading=activeDeck,ready=standbyDeck,fadeTime=fadeOutFor(item);
+  transitionGuard.begin();clearTimeout(crossfadeTimer);clearTimeout(fadeTimer);
+  audioContext??=new AudioContext();
+  setGain(fading,0,fadeTime);                    // bài đang phát nhỏ dần
+  clearTimeout(fading.__pauseTimer);
+  fading.__pauseTimer=setTimeout(()=>{fading.pause();},fadeTime*1000+40);
+  ready.pause();setGain(ready,0,.01);
+  activeDeck=ready;standbyDeck=fading;           // deck mới giữ vị trí "đầu bài", deck cũ chỉ còn fade ra
+  state.playbackState='paused';setStatus('PAUSED','paused');renderControls();
+  updateTime(start);ui.playbackProgress=0;drawWaveform();
+  startEventMeterDecay();
+  toast('Về đầu bài: '+item.name);
+  try{await prepareDeck(ready,item,start);if(activeDeck===ready)updateTime(start);}
+  catch{toast('Không thể nạp lại bài từ đầu');}
+}function eventStop(item){if(eventIsActive(item))eventStopAll();}
+function eventPreview(item){if(item)void previewQueue(item);}
+function eventGo(){if(!state.queue.length||ui.statusKind==='loading')return;if(!state.active){void playItem(eventNext.value||state.queue[0]);return;}playNextTrack();}
+// Menu ba chấm của kênh: thêm nhạc từ máy tính vào đúng vị trí kênh, hoặc xóa bài khỏi kênh.
+// Thanh tua trên kênh: trong lúc kéo, thanh theo ngón tay (không bị tiến độ phát ghi đè); thả ra mới áp dụng.
+//  - Kênh đang phát/tạm dừng: tua bài tới vị trí đó.
+//  - Kênh chưa phát: chọn điểm bắt đầu phát của bài đó (nhấn đúp thanh để đặt lại về tự động).
+function eventSeekPercent(ch){
+  if(eventUi.seeking===ch.slot)return eventUi.seekValue;
+  if(eventIsActive(ch.item))return ui.playbackProgress;
+  const item=ch.item,duration=Number(item?.duration)||0;
+  return item?.manualCue&&Number.isFinite(item.cuePosition)&&duration>0?Math.max(0,Math.min(100,item.cuePosition/duration*100)):0;
+}
+// Nhãn thời gian khi kéo thanh tua: vị trí đang chọn / tổng thời lượng.
+function eventSeekLabel(ch){
+  const duration=eventIsActive(ch.item)&&Number.isFinite(activeDeck.duration)&&activeDeck.duration>0?activeDeck.duration:(Number(ch.item?.duration)||0);
+  return formatTime(duration*eventSeekPercent(ch)/100)+' / '+formatTime(duration);
+}
+function eventSeekStart(ch){if(!ch.item)return;eventUi.seeking=ch.slot;eventUi.seekValue=eventSeekPercent({slot:-1,item:ch.item});}
+function eventSeekInput(ch,event){if(!ch.item)return;eventUi.seeking=ch.slot;eventUi.seekValue=+event.target.value;}
+function eventSeekCommit(ch,event){
+  if(eventUi.seeking!==ch.slot)return;
+  const value=+event.target.value;eventUi.seekValue=value;
+  if(eventIsActive(ch.item))seekLongTrackTo(value/100);
+  else{
+    const duration=Number(ch.item?.duration)||0;
+    if(duration>0){ch.item.cuePosition=value/100*duration;ch.item.manualCue=true;saveSoon();toast('Sẽ phát từ '+formatTime(ch.item.cuePosition)+' · nhấn đúp thanh để đặt lại');}
+    else toast('Chưa biết độ dài bài này, hãy chờ app chuẩn bị nhạc xong rồi thử lại');
+  }
+  requestAnimationFrame(()=>{if(eventUi.seeking===ch.slot)eventUi.seeking=null;});
+}
+function eventSeekReset(ch){
+  const item=ch.item;if(!item||eventIsActive(item)||!item.manualCue)return;
+  item.manualCue=false;item.cuePosition=null;saveSoon();toast('Đã đặt lại điểm bắt đầu tự động');
+}function eventSeekCancel(){eventUi.seeking=null;}
+// Ô cue: nhấn 1 lần = đưa bài vào ô CUE/nghe thử (và là bài kế tiếp của GO), nhấn 2 lần = phát bài ngay.
+let eventCueTimer=0;
+function eventCueClick(ch){
+  const item=ch.item;if(!item||ui.statusKind==='loading')return;
+  if(eventCueTimer){clearTimeout(eventCueTimer);eventCueTimer=0;eventPlayNow(item);return;}
+  eventCueTimer=setTimeout(()=>{eventCueTimer=0;eventPreview(item);},240);
+}
+function eventPlayNow(item){
+  stopPreview();
+  if(eventIsPlaying(item)){restartTrack();return;}
+  eventToggle(item);
+}
+// Thanh kéo ở đầu mỗi kênh: kéo kênh này thả lên kênh khác để đổi thứ tự phát (ví dụ Kênh 2 → Kênh 4).
+function eventMoveTrack(from,to){
+  const last=state.queue.length-1;
+  if(from<0||from>last)return false;
+  to=Math.max(0,Math.min(last,to));
+  if(to===from)return false;
+  const [item]=state.queue.splice(from,1);state.queue.splice(to,0,item);saveSoon();return true;
+}
+function eventReorderIndexAt(event){
+  const el=document.elementFromPoint(event.clientX,event.clientY);
+  const slot=el?.closest?.('.dj-ch');const index=slot?Number(slot.dataset.index):NaN;
+  return Number.isFinite(index)?index:null;
+}
+function eventReorderStart(ch,event){
+  if(!ch.item||event.button>0)return;
+  event.preventDefault();event.currentTarget.setPointerCapture?.(event.pointerId);
+  eventUi.menuSlot=null;eventUi.reorderFrom=ch.index;eventUi.reorderTo=ch.index;eventUi.reorderX=event.clientX;eventUi.reorderY=event.clientY;
+}
+function eventReorderMove(event){
+  if(eventUi.reorderFrom===null)return;
+  eventUi.reorderX=event.clientX;eventUi.reorderY=event.clientY;
+  const to=eventReorderIndexAt(event);eventUi.reorderTo=to===null?eventUi.reorderFrom:to;
+}
+function eventReorderEnd(event,cancel){
+  const from=eventUi.reorderFrom;if(from===null)return;
+  const to=cancel?from:(eventReorderIndexAt(event)??eventUi.reorderTo);
+  eventUi.reorderFrom=null;eventUi.reorderTo=null;
+  if(cancel||to===null)return;
+  const target=Math.min(to,state.queue.length-1);
+  if(eventMoveTrack(from,target))toast('Đã chuyển Kênh '+(from+1)+' → Kênh '+(target+1));
+}
+function eventReorderKey(ch,event,delta){
+  if(!ch.item)return;
+  if(eventMoveTrack(ch.index,ch.index+delta))toast('Đã chuyển Kênh '+(ch.index+1)+' → Kênh '+(ch.index+1+delta));
+}function eventToggleMenu(ch){eventUi.menuSlot=eventUi.menuSlot===ch.slot?null:ch.slot;}
+async function eventAddHere(ch){
+  eventUi.menuSlot=null;
+  let paths;try{paths=await window.dj.pickFiles();}catch{toast('Không mở được hộp chọn file');return;}
+  if(!Array.isArray(paths)||!paths.length)return;
+  addPathsToQueueAt(paths,ch.index);
+}
+// Thêm file vào thư viện và chèn vào hàng chờ tại vị trí kênh (dùng cho menu ⋯ và kéo thả).
+function addPathsToQueueAt(paths,index){
+  addToLibrary(paths);
+  const have=new Set(state.queue.map(item=>item.path));
+  const fresh=[...new Set(paths)].filter(path=>!have.has(path)).map(makeTrack);
+  if(!fresh.length){toast('Các bài này đã có trong hàng chờ');return;}
+  const at=Math.max(0,Math.min(state.queue.length,Number.isFinite(index)?index:state.queue.length));
+  state.queue.splice(at,0,...fresh);saveSoon();
+  toast(fresh.length===1?`Đã thêm vào Kênh ${at+1}: ${fresh[0].name}`:`Đã thêm ${fresh.length} bài từ Kênh ${at+1}`);
+}
+function eventRemoveHere(ch){
+  eventUi.menuSlot=null;const item=ch.item;if(!item)return;
+  if(eventIsActive(item))eventStopAll();
+  removeFromQueue(item.path);toast(`Đã xóa khỏi kênh: ${item.name}`);
+}
+function eventToggleLoop(item){if(!item)return;item.repeat=!item.repeat;if(state.active?.path===item.path)activeDeck.loop=item.repeat;saveSoon();toast(item.repeat?('Bật lặp lại: '+item.name):('Tắt lặp lại: '+item.name));}
+function eventToggleFade(item,kind){if(!item)return;const key=kind==='in'?'fadeIn':'fadeOut';item[key]=item[key]===false;saveSoon();toast((kind==='in'?'Fade vào ':'Fade ra ')+(item[key]===false?'TẮT':'BẬT')+': '+item.name);}
+function eventToggleTrackMute(item){if(!item)return;let next;if(item.volume>0){item.mutedFrom=item.volume;next=0;}else{next=item.mutedFrom||100;item.mutedFrom=null;}setTrackVolume({target:{value:String(next)}},item);toast(next===0?('Tắt tiếng: '+item.name):('Bật tiếng: '+item.name+' ('+next+'%)'));}
+function eventMute(){if(state.masterVolume>0){eventUi.mutedFrom=state.masterVolume;setMasterVolume(0);}else{setMasterVolume(eventUi.mutedFrom||100);eventUi.mutedFrom=null;}}
+let eventMeterAt=-Infinity,eventMasterGraph=null;
+function updateEventMeters(left,right){
+  // Không phát (tạm dừng/dừng): bỏ qua tín hiệu còn dư của đoạn fade, meter hạ xuống ngay theo vòng giảm riêng.
+  if(state.playbackState!=='playing'){startEventMeterDecay();return;}
+  const now=performance.now();if(now-eventMeterAt<65&&(left||right))return;eventMeterAt=now;
+  // Lên tức thì, xuống từ từ: meter không bao giờ tụt đột ngột và không bị "đứng" ở mức cũ.
+  eventUi.left=Math.max(Math.max(0,Math.min(1,left)),eventUi.left*.86);eventUi.right=Math.max(Math.max(0,Math.min(1,right)),eventUi.right*.86);
+  if(!outputLimiter||!audioContext||state.playbackState!=='playing'){eventUi.masterLeft*=.86;eventUi.masterRight*=.86;return;}
+  if(!eventMasterGraph){const splitter=audioContext.createChannelSplitter(2),l=audioContext.createAnalyser(),r=audioContext.createAnalyser();l.fftSize=r.fftSize=1024;outputLimiter.connect(splitter);splitter.connect(l,0);splitter.connect(r,1);eventMasterGraph={l,r,ld:new Uint8Array(1024),rd:new Uint8Array(1024)};}
+  const g=eventMasterGraph;g.l.getByteTimeDomainData(g.ld);g.r.getByteTimeDomainData(g.rd);
+  eventUi.masterLeft=Math.max(Math.min(1,rms(g.ld)*1.65),eventUi.masterLeft*.86);eventUi.masterRight=Math.max(Math.min(1,rms(g.rd)*1.65),eventUi.masterRight*.86);
+}
+// Sau khi tạm dừng/dừng: mọi meter (kênh, kênh đang tắt dần, Master) tự chạy xuống 0 rồi mới thôi.
+let eventMeterDecaying=false;
+function startEventMeterDecay(){
+  if(eventMeterDecaying||typeof requestAnimationFrame!=='function')return;
+  eventMeterDecaying=true;
+  const keys=['left','right','masterLeft','masterRight','outLeft','outRight'];
+  const step=()=>{
+    if(state.playbackState==='playing'){eventMeterDecaying=false;return;}
+    let alive=false;
+    for(const key of keys){const value=eventUi[key];if(value>.004){eventUi[key]=value*.87;alive=true;}else if(value!==0)eventUi[key]=0;}
+    if(alive)requestAnimationFrame(step);
+    else{eventMeterDecaying=false;eventUi.outPath=null;}
+  };
+  requestAnimationFrame(step);
+}// Meter theo dB (0 → -60 dB), 30 vạch. Trả về phần PHỦ TRẮNG phía trên: phần còn lại hiện màu gain (xanh/vàng/đỏ).
+function eventMeterCover(value){const v=Math.max(1e-4,Math.min(1,+value||0));const frac=Math.max(0,Math.min(1,(20*Math.log10(v)+60)/60));const lit=Math.round(frac*30)/30;return {height:((1-lit)*100)+'%'};}
+function eventMeterStyle(value){const pct=Math.round(Math.max(0,Math.min(1,value))*20)*5;const boundary=Math.min(100,70/Math.max(1,pct)*100);return {height:pct+'%',background:pct>70?'linear-gradient(to top,#ededed '+boundary+'%,#ef4444 '+boundary+'%)':'#ededed'};}
+function eventHotkey(event){if(!isEventHome()||event.shiftKey||event.ctrlKey||event.metaKey||event.altKey)return false;const slot=eventKeys.indexOf(event.key.toUpperCase());if(slot<0)return false;event.preventDefault();if(!event.repeat)eventToggle(eventChannels.value[slot].item);return true;}
+
+// Thanh chức năng dùng chung cho mọi trang (component), tự đánh dấu mục đang mở.
+const AppHeader = {
+  template: document.querySelector('#app-header-template').innerHTML,
+  setup() {
+    const isHomeBank = index => ui.page === 'player' && !ui.queueFocus && !ui.eqOpen && eventUi.bank === index;
+    const pickBank = index => { eventUi.bank = index; goToHome(); };
+    return { state, ui, eventUi, eventBanks, isHomeBank, pickBank, toggleTrim, setPage, openEq, goToQueue, eventStopAll };
+  }
+};// Đóng menu ba chấm khi bấm ra ngoài hoặc nhấn Esc.
+document.addEventListener('click',()=>{eventUi.menuSlot=null;});
+document.addEventListener('keydown',event=>{if(event.key==='Escape')eventUi.menuSlot=null;});
+window.addEventListener('resize',()=>document.querySelectorAll('.dj-marq').forEach(updateMarquee));
+// Kéo file nhạc từ Windows thả vào cửa sổ: thả lên kênh nào thì chèn vào kênh đó, thả chỗ khác thì thêm cuối hàng chờ.
+function dropIndexAt(position){
+  if(!position||!isEventHome())return null;
+  const ratio=window.devicePixelRatio||1;
+  const el=document.elementFromPoint(position.x/ratio,position.y/ratio);
+  const slot=el?.closest?.('.dj-ch');const index=slot?Number(slot.dataset.index):NaN;
+  return Number.isFinite(index)?index:null;
+}
+if(window.dj?.onFileDrag){
+  window.dj.onFileDrag({
+    enter:payload=>{eventUi.dragOver=true;eventUi.dragIndex=dropIndexAt(payload?.position);},
+    over:payload=>{eventUi.dragOver=true;eventUi.dragIndex=dropIndexAt(payload?.position);},
+    leave:()=>{eventUi.dragOver=false;eventUi.dragIndex=null;},
+    drop:async payload=>{
+      const index=dropIndexAt(payload?.position);
+      eventUi.dragOver=false;eventUi.dragIndex=null;
+      let accepted=[];
+      try{accepted=await window.dj.registerDropped(payload?.paths||[]);}catch{toast('Không đọc được file vừa thả');return;}
+      if(!accepted.length){toast('Không có file nhạc hợp lệ (mp3, wav, m4a, aac, wma, ogg, flac)');return;}
+      if(isEventHome())addPathsToQueueAt(accepted,index??state.queue.length);else addToLibrary(accepted);
+    }
+  });
+}
+// Tên bài dài: một dòng, tự chạy qua lại để đọc hết; vừa khung thì đứng yên.
+function updateMarquee(el) {
+  requestAnimationFrame(() => {
+    const inner = el.firstElementChild; if (!inner) return;
+    el.classList.remove('run');
+    const overflow = inner.scrollWidth - el.clientWidth;
+    if (overflow > 2) {
+      el.style.setProperty('--marq-dist', `-${overflow + 6}px`);
+      el.style.setProperty('--marq-time', `${Math.max(4, overflow / 24 + 2.4).toFixed(1)}s`);
+      el.classList.add('run');
+    }
+  });
+}
+const marqueeDirective = {
+  mounted: el => updateMarquee(el),
+  updated: el => updateMarquee(el)
+};Vue.createApp({components:{QueueList,AppHeader},setup(){return {state,ui,eventUi,eventBanks,eventChannels,eventNext,isEventHome,setInterfaceMode,eventBankStep,eventRewind,eventReorderStart,eventReorderMove,eventReorderEnd,eventReorderKey,eventCueClick,eventSeekLabel,eventSeekPercent,eventSeekReset,eventSeekStart,eventSeekInput,eventSeekCommit,eventSeekCancel,eventToggleMenu,eventAddHere,eventRemoveHere,eventToggleLoop,eventToggleFade,eventToggleTrackMute,eventIsActive,eventIsPlaying,eventElapsed,eventRemaining,eventToggle,eventStop,eventStopAll,eventPreview,eventGo,eventMute,eventMeterStyle,eventMeterCover,mp3Edit,chooseMp3Edit,previewMp3Cut,saveMp3Cut,beginMp3WaveDrag,moveMp3WaveDrag,endMp3WaveDrag,cancelMp3WaveDrag,setPage,goToHome,openEq,goToQueue,openLibrarySearch,toggleSidebar,libraryItems,queueItems,playerQueueItems,previewTrack,formatTime,togglePlay,togglePreview,setPreviewVolume,restartTrack,playPreviousTrack,playNextTrack,toggleRepeat,addFiles,addFolder,queueSelected,clearLibrary,clearQueue,toggleTrim,setMasterVolume,setFade,setWaveformMinutes,setTempo,selectLibrary,setLibrarySort,pinTrack,dragLibrary,dragQueue,overQueue,dropQueue,lockVolume,setTrackVolume,addToQueue,previewQueue,playItem,removeFromQueue,seekActiveBy,seekLongTrackTo,beginLongTrackSeek,moveLongTrackSeek,endLongTrackSeek,cancelLongTrackSeek,drawEqCurve,setEqParameter,wheelEqParameter,beginEqDrag,moveEqDrag,endEqDrag,setOutput,refreshOutputDevices,requestAudioDevices,pickAudioDevice};},template:document.querySelector('#app-template').innerHTML}).directive('marquee',marqueeDirective).mount('#app');
 wireDeck(activeDeck); wireDeck(standbyDeck);
 previewDeck.addEventListener('timeupdate', updatePreviewHeader);
 previewDeck.addEventListener('ended', () => { ui.previewPlaying = false; updatePreviewHeader(); });
@@ -1296,7 +1610,7 @@ function toggleTone() {
 };
 function setMasterVolume(value, notify = false) {
   state.masterVolume = Math.max(0, Math.min(100, Number(value) || 0));
-  if (state.active) setGain(activeDeck, targetGain(state.active));
+  if (masterGainNode && audioContext) masterGainNode.gain.setTargetAtTime(state.masterVolume / 100, audioContext.currentTime, .015);
   saveSoon();
   if (notify) toast(`Âm lượng tổng: ${state.masterVolume}%`, 900);
 }
@@ -1363,6 +1677,7 @@ window.addEventListener('keydown', event => {
   const typing = target instanceof HTMLElement && (target.matches('input, textarea, select, [contenteditable="true"]') || target.isContentEditable);
   if (!typing && (event.ctrlKey || event.metaKey) && event.code === 'KeyK') { event.preventDefault(); openLibrarySearch(); return; }
   if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (eventHotkey(event)) return;
   const discrete = ['Space', 'KeyN', 'KeyR', 'KeyL', 'MediaPlayPause', 'MediaTrackNext', 'MediaTrackPrevious'];
   if (event.repeat && discrete.includes(event.code)) return;
   switch (event.code) {
@@ -1386,7 +1701,7 @@ window.addEventListener('keydown', event => {
   }
 });
 {
-  const waveform = $('#waveform');
+  const waveform = $('#waveform') || document.createElement('canvas');
   let scrubPointerId = null;
   const previewSeekFromPointer = event => {
     if (!Number.isFinite(activeDeck.duration) || activeDeck.duration <= 0) return false;
@@ -1429,7 +1744,7 @@ window.addEventListener('keydown', event => {
   });
 }
 {
-  const previewWaveform = $('#preview-waveform'), previewProgress = $('#preview-long-track');
+  const previewWaveform = $('#preview-waveform') || document.createElement('canvas'), previewProgress = $('#preview-long-track') || document.createElement('div');
   let cuePointerId = null;
   let cueTarget = null;
   const setCueFromPointer = event => {
@@ -1491,6 +1806,7 @@ enablePanelSplitter();
 (async () => {
   const saved = await window.dj.loadState();
   if (saved) {
+    state.interfaceMode = 'event';
     state.library = Array.isArray(saved.library) ? saved.library.map(normalizeTrack) : [];
     state.queue = Array.isArray(saved.queue) ? saved.queue.map(normalizeTrack) : [];
     state.librarySort = ['name', 'date', 'duration'].includes(saved.librarySort) ? saved.librarySort : 'name';

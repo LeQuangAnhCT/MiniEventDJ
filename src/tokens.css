@@ -1,23 +1,23 @@
 :root {
-  color-scheme: dark;
+  color-scheme: light;
   font-family: "Segoe UI Variable", "Segoe UI", Arial, sans-serif;
   font-synthesis: none;
 
-  --sd-bg: #0b0b0b;
-  --sd-chrome: #0e0e0e;
-  --sd-sidebar: #101010;
-  --sd-surface: #191919;
-  --sd-surface-raised: #202020;
-  --sd-surface-hover: #292929;
-  --sd-input: #101010;
-  --sd-border-subtle: #242424;
-  --sd-border: #303030;
-  --sd-border-strong: #484848;
-  --sd-text: #f6f6f6;
-  --sd-muted: #939393;
-  --sd-dim: #707070;
-  --sd-signal: #f3f3f3;
-  --sd-inverse: #101010;
+  --sd-bg: #efefef;
+  --sd-chrome: #f1f1f1;
+  --sd-sidebar: #efefef;
+  --sd-surface: #ffffff;
+  --sd-surface-raised: #f6f6f7;
+  --sd-surface-hover: #ececee;
+  --sd-input: #f4f4f5;
+  --sd-border-subtle: #dbdbdb;
+  --sd-border: #cfcfcf;
+  --sd-border-strong: #b7b7b7;
+  --sd-text: #090909;
+  --sd-muted: #6c6c6c;
+  --sd-dim: #8f8f8f;
+  --sd-signal: #0c0c0c;
+  --sd-inverse: #efefef;
 
   --sd-space-1: 4px;
   --sd-space-2: 8px;
@@ -55,7 +55,7 @@ button, input, textarea, select { font: inherit; }
 button { color: inherit; }
 
 :is(button, input, textarea, select, a):focus-visible {
-  outline: 2px solid #d3d3d3;
+  outline: 2px solid #2c2c2c;
   outline-offset: 2px;
 }
 
@@ -70,13 +70,13 @@ button { color: inherit; }
 .sd-primary-action {
   color: var(--sd-inverse);
   background: var(--sd-signal);
-  border: 1px solid #fff;
+  border: 1px solid #000000;
   border-radius: var(--sd-radius-control);
   font-weight: 800;
   transition: background var(--sd-normal) var(--sd-ease);
 }
 
-.sd-primary-action:hover { background: #d7d7d7; }
+.sd-primary-action:hover { background: #282828; }
 
 .sd-secondary-action {
   color: var(--sd-text);
@@ -89,8 +89,8 @@ button { color: inherit; }
 }
 
 .sd-secondary-action:hover {
-  background: #333;
-  border-color: #555;
+  background: #cccccc;
+  border-color: #aaaaaa;
 }
 
 .sd-meta {
@@ -107,7 +107,7 @@ button { color: inherit; }
   height: 7px;
   border-radius: 50%;
   background: var(--sd-signal);
-  box-shadow: 0 0 0 3px rgb(255 255 255 / 6%);
+  box-shadow: 0 0 0 3px rgb(0 0 0 / 6%);
 }
 
 .sd-status-light[data-live="true"] {
@@ -115,8 +115,8 @@ button { color: inherit; }
 }
 
 @keyframes sd-pulse {
-  0%, 100% { opacity: 1; box-shadow: 0 0 0 1px rgb(255 255 255 / 7%); }
-  50% { opacity: .45; box-shadow: 0 0 0 5px rgb(255 255 255 / 7%); }
+  0%, 100% { opacity: 1; box-shadow: 0 0 0 1px rgb(0 0 0 / 7%); }
+  50% { opacity: .45; box-shadow: 0 0 0 5px rgb(0 0 0 / 7%); }
 }
 
 @media (prefers-reduced-motion: reduce) {

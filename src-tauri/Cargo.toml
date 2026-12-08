@@ -23,3 +23,10 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Bản dev: giải mã âm thanh (symphonia, lame) chạy nhanh như bản release, tránh đứng máy khi tải nhạc.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev]
+opt-level = 1

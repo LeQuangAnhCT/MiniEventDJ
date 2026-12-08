@@ -139,12 +139,12 @@ fn allow_track(app: &AppHandle, path: &Path) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn register_paths(app: AppHandle, paths: Vec<String>) -> Vec<String> {
+async fn register_paths(app: AppHandle, paths: Vec<String>) -> Vec<String> {
     paths.into_iter().filter(|p| allow_track(&app, Path::new(p)).is_ok()).collect()
 }
 
 #[tauri::command]
-fn pick_files(app: AppHandle) -> Result<Vec<String>, String> {
+async fn pick_files(app: AppHandle) -> Result<Vec<String>, String> {
     let picked = app.dialog().file()
         .add_filter("Âm thanh", &["mp3", "wav", "m4a", "aac", "wma", "ogg", "flac"])
         .blocking_pick_files();
@@ -160,7 +160,7 @@ fn pick_files(app: AppHandle) -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-fn pick_mp3(app: AppHandle) -> Result<Option<String>, String> {
+async fn pick_mp3(app: AppHandle) -> Result<Option<String>, String> {
     let Some(selected) = app.dialog().file().add_filter("MP3", &["mp3"]).blocking_pick_file() else { return Ok(None); };
     let path = selected.into_path().map_err(|e| e.to_string())?;
     if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp3")) { return Err("Vui lòng chọn file MP3".into()); }
@@ -213,10 +213,8 @@ async fn cut_mp3(app: AppHandle, source: String, start: f64, end: f64, file_name
     Ok(result)
 }
 
-#[tauri::command]
-fn pick_folder(app: AppHandle) -> Result<Vec<String>, String> {
-    let Some(folder) = app.dialog().file().blocking_pick_folder() else { return Ok(vec![]); };
-    let root = folder.into_path().map_err(|e| e.to_string())?;
+// Quét đệ quy một thư mục, trả về các file nhạc hợp lệ (đồng thời cấp quyền asset cho từng file).
+fn collect_audio(app: &AppHandle, root: PathBuf) -> Vec<String> {
     let mut found = Vec::new();
     let mut stack = vec![root];
     while let Some(dir) = stack.pop() {
@@ -228,22 +226,45 @@ fn pick_folder(app: AppHandle) -> Result<Vec<String>, String> {
             if kind.is_dir() { stack.push(item.path()); }
             else if kind.is_file() && is_audio(&item.path()) {
                 let path = item.path();
-                if allow_track(&app, &path).is_ok() {
+                if allow_track(app, &path).is_ok() {
                     found.push(path.to_string_lossy().into_owned());
                 }
             }
         }
     }
     found.sort();
-    Ok(found)
+    found
 }
 
+#[tauri::command]
+async fn pick_folder(app: AppHandle) -> Result<Vec<String>, String> {
+    let Some(folder) = app.dialog().file().blocking_pick_folder() else { return Ok(vec![]); };
+    let root = folder.into_path().map_err(|e| e.to_string())?;
+    // Quét thư mục lớn ở luồng nền, không làm đứng giao diện.
+    tauri::async_runtime::spawn_blocking(move || collect_audio(&app, root)).await.map_err(|e| e.to_string())
+}
+
+// File/thư mục kéo thả từ Windows vào cửa sổ: lọc file nhạc, mở thư mục, cấp quyền phát.
+#[tauri::command]
+async fn register_dropped(app: AppHandle, paths: Vec<String>) -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut out = Vec::new();
+        for p in paths {
+            let path = PathBuf::from(&p);
+            if path.is_dir() { out.extend(collect_audio(&app, path)); }
+            else if allow_track(&app, &path).is_ok() { out.push(p); }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }).await.unwrap_or_default()
+}
 fn library_file(app: &AppHandle) -> Result<PathBuf, String> {
     app.path().app_data_dir().map(|p| p.join("library.json")).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn load_state(app: AppHandle) -> Result<Option<Value>, String> {
+async fn load_state(app: AppHandle) -> Result<Option<Value>, String> {
     let target = library_file(&app)?;
     // Preserve libraries saved by the original Electron version on Windows.
     let mut candidates = vec![target];
@@ -261,7 +282,7 @@ fn load_state(app: AppHandle) -> Result<Option<Value>, String> {
 }
 
 #[tauri::command]
-fn save_state(app: AppHandle, state: Value) -> Result<(), String> {
+async fn save_state(app: AppHandle, state: Value) -> Result<(), String> {
     let file = library_file(&app)?;
     if let Some(dir) = file.parent() { fs::create_dir_all(dir).map_err(|e| e.to_string())?; }
     let contents = serde_json::to_vec(&state).map_err(|e| e.to_string())?;
@@ -269,7 +290,7 @@ fn save_state(app: AppHandle, state: Value) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn audio_meta(path: String) -> Result<AudioMeta, String> {
+async fn audio_meta(path: String) -> Result<AudioMeta, String> {
     let file = Path::new(&path);
     if !is_audio(file) { return Err("Định dạng không hỗ trợ".into()); }
     let info = fs::metadata(file).map_err(|e| e.to_string())?;
@@ -280,7 +301,7 @@ fn audio_meta(path: String) -> Result<AudioMeta, String> {
 }
 
 #[tauri::command]
-fn read_audio(path: String) -> Result<Response, String> {
+async fn read_audio(path: String) -> Result<Response, String> {
     let file = Path::new(&path);
     if !is_audio(file) { return Err("Định dạng không hỗ trợ".into()); }
     // The full byte buffer is ONLY for waveform/BPM analysis; streaming playback
@@ -364,7 +385,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(PlaybackState::default())
         .invoke_handler(tauri::generate_handler![
-            register_paths, pick_files, pick_mp3, cut_mp3, mp3_edit_waveform, pick_folder, load_state, save_state,
+            register_paths, register_dropped, pick_files, pick_mp3, cut_mp3, mp3_edit_waveform, pick_folder, load_state, save_state,
             read_audio, waveform_samples, audio_meta, startup_phase, quick_control_action,
             quick_control_state, get_quick_control_state
         ])

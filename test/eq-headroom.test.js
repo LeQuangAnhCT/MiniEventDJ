@@ -17,15 +17,17 @@ class AudioContextMock {
   createDynamicsCompressor() { return { ...node(), threshold: parameter(0), knee: parameter(0), ratio: parameter(0), attack: parameter(0), release: parameter(0) }; }
 }
 const bands = Array.from({ length: 5 }, () => ({ type: 'peaking', frequency: 1000, q: 1, gain: 0 }));
-const context = { AudioContext: AudioContextMock, audioContext: null, outputLimiter: null, graphs: new WeakMap(), activeDeck: {}, standbyDeck: {}, state: { eq: { bands }, masterVolume: 100 }, OUTPUT_GAIN_CEILING: 1 };
+const context = { AudioContext: AudioContextMock, audioContext: null, outputLimiter: null, masterGainNode: null, graphs: new WeakMap(), activeDeck: {}, standbyDeck: {}, state: { eq: { bands }, masterVolume: 100 }, OUTPUT_GAIN_CEILING: 1 };
 vm.createContext(context); vm.runInContext(functions, context);
 context.applyTone();
 const a = context.graphFor(context.activeDeck), b = context.graphFor(context.standbyDeck);
 assert.equal(a.headroom.gain.value, .5);
 assert.equal(a.makeup.gain.value, 2);
 assert.equal(a.headroom.gain.value * a.makeup.gain.value, 1, 'neutral EQ retains original level');
-assert.equal(a.gain.connections[0], b.gain.connections[0], 'both decks share the output compressor');
-const limiter = a.gain.connections[0];
+assert.equal(a.gain.connections[0], b.gain.connections[0], 'both decks share the master gain');
+const master = a.gain.connections[0];
+assert.equal(master.gain.value, 1, 'master gain follows state.masterVolume');
+const limiter = master.connections[0];
 assert.equal(limiter.connections[0], context.audioContext.destination);
 assert.equal(limiter.ratio.value, 20);
 bands[0].gain = 12; bands[1].gain = 6;

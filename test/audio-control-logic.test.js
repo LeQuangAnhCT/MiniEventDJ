@@ -26,3 +26,15 @@ assert.deepEqual(toneOff, { low: 0, presence: 0, high: 0 }, 'TONE OFF must be fl
 assert.ok(toneOn.low > 0 && toneOn.low <= 1.5 && toneOn.high > 0 && toneOn.high <= 1, 'TONE ON must use a gentle EQ profile with clipping headroom');
 
 console.log('audio-control-logic: OK');
+
+// Khoảng lặng giữa bài: 1s tiếng, 3s lặng, 1s tiếng, 1s lặng ngắn, 1s tiếng
+{
+  const rate = 1000, buffer = new Float32Array(rate * 8);
+  const tone = (from, to) => { for (let i = rate * from; i < rate * to; i++) buffer[i] = .3 * Math.sin(i / 7); };
+  tone(0, 1); tone(4, 5); tone(6, 7); tone(7.2, 8);
+  const gaps = audioLogic.detectSilenceGaps(buffer, rate, 0, 8, 2.5);
+  assert.equal(gaps.length, 1, 'chỉ khoảng lặng >= 2,5 giây được bỏ qua');
+  assert.ok(gaps[0][0] >= 0.9 && gaps[0][0] <= 1.2 && gaps[0][1] >= 3.9 && gaps[0][1] <= 4.1, 'khoảng lặng nằm trong 1s-4s');
+  assert.deepEqual(audioLogic.detectSilenceGaps(new Float32Array(0), rate, 0, 0), []);
+  console.log('silence-gaps: OK');
+}

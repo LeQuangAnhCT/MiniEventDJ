@@ -84,3 +84,7 @@ npm test
 Vue gốc là bản runtime *kèm compiler* biên dịch template ngay trên client, do đó CSP tạm dùng `'unsafe-eval'` và `'unsafe-inline'` để giữ nguyên UI. Không nạp nội dung web không đáng tin vào các cửa sổ này. Ở giai đoạn cải tiến tiếp theo, có thể đổi Vue sang `.vue` single-file components + Vite để build sẵn template và siết CSP.
 
 Tauri/WebView2 dùng engine và codec hệ thống, không hoàn toàn giống Chromium/FFmpeg trong Electron. Hãy test thực tế: mở file/folder, phát liên tục, tua và crossfade, TRIM, BPM/waveform, thanh điều khiển khi minimize, thư viện sau restart, các định dạng âm thanh, Windows 10/11, và RAM thực đo. Kích thước cài đặt/RAM *không thể cam kết con số* trước khi chạy benchmark Windows.
+
+## Event Dashboard (tùy chọn)
+
+Trong Cài đặt → Giao diện, chọn Classic (mặc định) hoặc Event Dashboard. Mỗi nhóm có 16 cue từ hàng chờ. Cả hai bố cục dùng chung engine phát chính/crossfade; không phát đồng thời 16 bài độc lập. Meter dùng thang RMS hiển thị của app, không phải dBFS. Cần kiểm thử thực tế trên Windows.

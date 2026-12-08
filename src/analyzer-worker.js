@@ -18,5 +18,6 @@ self.onmessage = ({ data: { id, samples, sampleRate } }) => {
   const intervals = [];
   for (let i = 1; i < hits.length; i++) { const bpm = 60 / ((hits[i] - hits[i - 1]) * .02); if (bpm >= 70 && bpm <= 190) intervals.push(bpm); }
   const bpm = intervals.length >= 4 ? intervals.sort((a, b) => a - b)[Math.floor(intervals.length / 2)] : null;
-  self.postMessage({ id, peaks, audibleStart, audibleEnd, bpm });
+  const silences = AudioControlLogic.detectSilenceGaps(source, sampleRate, audibleStart, audibleEnd);
+  self.postMessage({ id, peaks, audibleStart, audibleEnd, bpm, silences });
 };

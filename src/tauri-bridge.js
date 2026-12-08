@@ -18,6 +18,15 @@
     cutMp3: (source, start, end, fileName) => invoke('cut_mp3', { source, start, end, fileName }),
     mp3EditWaveform: (path, duration) => invoke('mp3_edit_waveform', { path, duration }),
     pickFolder: () => invoke('pick_folder'),
+    // Kéo thả file/thư mục nhạc từ Windows vào cửa sổ.
+    registerDropped: paths => invoke('register_dropped', { paths }),
+    onFileDrag: handlers => {
+      const on = (name, fn) => listen(name, event => fn?.(event.payload)).catch(console.error);
+      on('tauri://drag-enter', handlers.enter);
+      on('tauri://drag-over', handlers.over);
+      on('tauri://drag-leave', handlers.leave);
+      on('tauri://drag-drop', handlers.drop);
+    },
     loadState: async () => {
       const saved = await invoke('load_state');
       if (saved) {
